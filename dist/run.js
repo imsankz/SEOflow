@@ -5835,7 +5835,7 @@ var CURRENT_VERSION, NPM_LATEST_URL, GITHUB_PKG_URL, DEFAULT_TTL_MS, DEFAULT_TIM
 var init_update_checker = __esm({
   "lib/update-checker.ts"() {
     "use strict";
-    CURRENT_VERSION = "0.5.0";
+    CURRENT_VERSION = "0.5.1";
     NPM_LATEST_URL = "https://registry.npmjs.org/@imsankz/seoflow/latest";
     GITHUB_PKG_URL = "https://raw.githubusercontent.com/imsankz/seoflow/main/package.json";
     DEFAULT_TTL_MS = 24 * 60 * 60 * 1e3;

@@ -52,7 +52,7 @@ describe('MCP Server (handleMcpRequest)', () => {
     assert.equal(result.protocolVersion, '2024-11-05');
     assert.deepEqual(result.capabilities, { tools: {} });
     assert.equal(result.serverInfo.name, 'seoflow');
-    assert.equal(result.serverInfo.version, '0.5.0');
+    assert.equal(result.serverInfo.version, '0.5.1');
   });
 
   it('handles notifications/initialized by returning null and ping by returning {}', async () => {
