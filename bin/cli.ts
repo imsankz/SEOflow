@@ -26,6 +26,9 @@
  *   seoflow mcp                          Start stdio MCP server
  *   seoflow schedule [init|list|add|rm]  Manage 24/7 scheduled workflows
  *   seoflow agent [list|run <id>]        List or run specialist agents
+ *   seoflow ui [--port 4310]             Start local Workspace Dashboard UI
+ *   seoflow approvals [list|approve|reject]  Manage pending agent approvals
+ *   seoflow triggers [list|add|eval]     Manage event-driven trigger rules
  *   seoflow --help                       Show help
  */
 
@@ -63,6 +66,9 @@ const HELP = `
     mcp                  Start zero-dependency stdio MCP server
     schedule [init|list] Manage 24/7 scheduled workflows & GitHub cron
     agent [list|run]     List or run specialist SEO agents
+    ui [--port <n>]      Start local Workspace Dashboard UI (default 4310)
+    approvals [list]     List, approve, or reject pending agent proposals
+    triggers [list|add]  Manage event-driven agent trigger rules
 
   FLAGS (audit, generate, publish)
     --slug <slug>        Process only this post
@@ -141,6 +147,27 @@ async function main() {
   // agent: list or execute specialist agents
   if (command === 'agent') {
     await runAgentCli(rest);
+    return;
+  }
+
+  // ui: start local workspace dashboard UI
+  if (command === 'ui') {
+    const portIdx = rest.indexOf('--port');
+    const port = portIdx !== -1 && rest[portIdx + 1] ? Number(rest[portIdx + 1]) : 4310;
+    const { startUiServer } = await import('../lib/ui/server');
+    startUiServer({ port, cwd: process.cwd() });
+    return;
+  }
+
+  // approvals: list / approve / reject pending proposals
+  if (command === 'approvals') {
+    await runApprovalsCli(rest);
+    return;
+  }
+
+  // triggers: list / add / evaluate event-driven triggers
+  if (command === 'triggers') {
+    await runTriggersCli(rest);
     return;
   }
 
@@ -263,6 +290,83 @@ async function runAgentCli(args: string[]) {
   console.log(`Available specialist agents (${agents.length}):`);
   for (const a of agents) {
     console.log(`- ${a.id}: ${a.description || a.name}`);
+  }
+}
+
+async function runApprovalsCli(args: string[]) {
+  const { loadApprovals, resolveApproval } = await import('../lib/notifications');
+  const sub = args[0] || 'list';
+
+  if (sub === 'approve' || sub === 'reject') {
+    const id = args[1];
+    if (!id) {
+      console.error(`Usage: seoflow approvals ${sub} <id>`);
+      process.exit(1);
+    }
+    const decision = sub === 'approve' ? 'approved' : 'rejected';
+    const updated = resolveApproval(id, decision, process.cwd());
+    if (!updated) {
+      console.error(`Approval not found: ${id}`);
+      process.exit(1);
+    }
+    console.log(`${updated.status.toUpperCase()}: ${updated.id} (${updated.agentId})`);
+    return;
+  }
+
+  const items = loadApprovals(process.cwd());
+  if (items.length === 0) {
+    console.log('No approvals in queue.');
+    return;
+  }
+  for (const item of items) {
+    console.log(`- ${item.id} [${item.status}] ${item.agentId} (${item.capability}): ${item.summary}`);
+  }
+}
+
+async function runTriggersCli(args: string[]) {
+  const { loadTriggers, addTrigger, evaluateTriggers } = await import('../lib/triggers');
+  const sub = args[0] || 'list';
+
+  if (sub === 'add') {
+    const [id, event, metric, op, valStr, agentId, ...goalParts] = args.slice(1);
+    if (!id || !event || !metric || !op || !valStr || !agentId) {
+      console.error('Usage: seoflow triggers add <id> <event> <metric> <gt|lt|eq> <value> <agentId> [goal]');
+      process.exit(1);
+    }
+    const rule = addTrigger(
+      {
+        id,
+        name: id,
+        event,
+        condition: { metric, op: op as 'gt' | 'lt' | 'eq', value: Number(valStr) },
+        action: { agentId, goal: goalParts.join(' ') || `Triggered by ${event}` },
+        enabled: true,
+      },
+      process.cwd(),
+    );
+    console.log(`Added trigger ${rule.id}: on ${rule.event} when ${metric} ${op} ${valStr} -> ${agentId}`);
+    return;
+  }
+
+  if (sub === 'eval') {
+    const event = args[1];
+    const metricsJson = args[2] || '{}';
+    if (!event) {
+      console.error('Usage: seoflow triggers eval <event> \'{"metric": value}\'');
+      process.exit(1);
+    }
+    const results = await evaluateTriggers(event, JSON.parse(metricsJson), process.cwd());
+    console.log(JSON.stringify(results, null, 2));
+    return;
+  }
+
+  const rules = loadTriggers(process.cwd());
+  if (rules.length === 0) {
+    console.log('No triggers configured.');
+    return;
+  }
+  for (const r of rules) {
+    console.log(`- ${r.id} [${r.enabled ? 'enabled' : 'disabled'}] on ${r.event} (${r.condition.metric} ${r.condition.op} ${r.condition.value}) -> ${r.action.agentId}`);
   }
 }
 
