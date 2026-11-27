@@ -29,6 +29,8 @@
  *   seoflow ui [--port 4310]             Start local Workspace Dashboard UI
  *   seoflow approvals [list|approve|reject]  Manage pending agent approvals
  *   seoflow triggers [list|add|eval]     Manage event-driven trigger rules
+ *   seoflow update [--check]             Check for or apply SeoFlow updates
+ *   seoflow --version                    Show current SeoFlow version
  *   seoflow --help                       Show help
  */
 
@@ -69,6 +71,8 @@ const HELP = `
     ui [--port <n>]      Start local Workspace Dashboard UI (default 4310)
     approvals [list]     List, approve, or reject pending agent proposals
     triggers [list|add]  Manage event-driven agent trigger rules
+    update [--check]     Check for or apply SeoFlow updates
+    --version, -v        Show current SeoFlow version
 
   FLAGS (audit, generate, publish)
     --slug <slug>        Process only this post
@@ -118,71 +122,142 @@ async function main() {
     return;
   }
 
-  // init: no config needed, handled locally
-  if (command === 'init') {
-    const { interactiveInit } = await import('../lib/init');
-    await interactiveInit();
+  if (command === '--version' || command === '-v') {
+    const { getCurrentVersion } = await import('../lib/update-checker');
+    console.log(getCurrentVersion(process.cwd()));
     return;
   }
 
-  // extensions: no config needed, handled locally
-  if (command === 'extensions') {
-    await runExtensions(rest);
+  if (command === 'update' || command === 'check-update') {
+    await runUpdateCli(command === 'check-update' ? ['--check', ...rest] : rest);
     return;
   }
 
-  // mcp: start stdio MCP server
-  if (command === 'mcp') {
-    const { startMcpServer } = await import('../lib/mcp/server');
-    startMcpServer();
+  // Start background update check for interactive commands (never for stdio MCP)
+  const shouldNotifyUpdate = command !== 'mcp';
+  const updateCheckPromise = shouldNotifyUpdate
+    ? import('../lib/update-checker')
+        .then(({ checkForUpdates }) => checkForUpdates({ cwd: process.cwd() }))
+        .catch(() => null)
+    : Promise.resolve(null);
+
+  const maybePrintUpdateNotice = async () => {
+    if (!shouldNotifyUpdate || command === 'ui') return;
+    const info = await Promise.race([
+      updateCheckPromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+    ]);
+    if (info?.updateAvailable) {
+      const { formatUpdateNotice } = await import('../lib/update-checker');
+      const notice = formatUpdateNotice(info, process.cwd());
+      if (notice) console.error(notice);
+    }
+  };
+
+  try {
+    // init: no config needed, handled locally
+    if (command === 'init') {
+      const { interactiveInit } = await import('../lib/init');
+      await interactiveInit();
+      return;
+    }
+
+    // extensions: no config needed, handled locally
+    if (command === 'extensions') {
+      await runExtensions(rest);
+      return;
+    }
+
+    // mcp: start stdio MCP server
+    if (command === 'mcp') {
+      const { startMcpServer } = await import('../lib/mcp/server');
+      startMcpServer();
+      return;
+    }
+
+    // schedule: manage 24/7 scheduled workflows
+    if (command === 'schedule') {
+      await runSchedule(rest);
+      return;
+    }
+
+    // agent: list or execute specialist agents
+    if (command === 'agent') {
+      await runAgentCli(rest);
+      return;
+    }
+
+    // ui: start local workspace dashboard UI
+    if (command === 'ui') {
+      const portIdx = rest.indexOf('--port');
+      const port = portIdx !== -1 && rest[portIdx + 1] ? Number(rest[portIdx + 1]) : 4310;
+      const { startUiServer } = await import('../lib/ui/server');
+      startUiServer({ port, cwd: process.cwd() });
+      return;
+    }
+
+    // approvals: list / approve / reject pending proposals
+    if (command === 'approvals') {
+      await runApprovalsCli(rest);
+      return;
+    }
+
+    // triggers: list / add / evaluate event-driven triggers
+    if (command === 'triggers') {
+      await runTriggersCli(rest);
+      return;
+    }
+
+    // Everything else → forward to run.ts.
+    // run.ts reads process.argv and expects the verb as argv[2].
+    if (RUN_TS_VERBS.has(command) || command.startsWith('--')) {
+      process.argv = [node, script, ...[command, ...rest].filter(Boolean)];
+      const { runPipeline } = await import('../run');
+      await runPipeline();
+      return;
+    }
+
+    console.error(`Unknown command: ${command}`);
+    console.log(HELP);
+    process.exit(1);
+  } finally {
+    await maybePrintUpdateNotice();
+  }
+}
+
+async function runUpdateCli(args: string[]) {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { checkForUpdates, formatUpdateNotice } = await import('../lib/update-checker');
+
+  const checkOnly = args.includes('--check');
+  const cwd = process.cwd();
+  const result = await checkForUpdates({ cwd, force: true });
+
+  if (result.source === 'error') {
+    console.error(`⚠️  ${result.error}`);
+    console.log(`   Current version: ${result.currentVersion}`);
+    process.exitCode = 1;
     return;
   }
 
-  // schedule: manage 24/7 scheduled workflows
-  if (command === 'schedule') {
-    await runSchedule(rest);
-    return;
+  if (result.updateAvailable && result.latestVersion) {
+    console.log(formatUpdateNotice(result, cwd));
+  } else {
+    console.log(`✅ SeoFlow is up to date (v${result.currentVersion}).`);
   }
 
-  // agent: list or execute specialist agents
-  if (command === 'agent') {
-    await runAgentCli(rest);
-    return;
-  }
+  if (checkOnly) return;
 
-  // ui: start local workspace dashboard UI
-  if (command === 'ui') {
-    const portIdx = rest.indexOf('--port');
-    const port = portIdx !== -1 && rest[portIdx + 1] ? Number(rest[portIdx + 1]) : 4310;
-    const { startUiServer } = await import('../lib/ui/server');
-    startUiServer({ port, cwd: process.cwd() });
-    return;
+  const localUpdater = path.join(cwd, '.seoflow', 'update.sh');
+  if (fs.existsSync(localUpdater)) {
+    console.log('\n🔄 Running .seoflow/update.sh...');
+    execFileSync('bash', [localUpdater], { cwd, stdio: 'inherit' });
+  } else if (result.updateAvailable) {
+    console.log('\nTo update your global/npm CLI, run:');
+    console.log('  npm install -g @imsankz/seoflow@latest\n');
   }
-
-  // approvals: list / approve / reject pending proposals
-  if (command === 'approvals') {
-    await runApprovalsCli(rest);
-    return;
-  }
-
-  // triggers: list / add / evaluate event-driven triggers
-  if (command === 'triggers') {
-    await runTriggersCli(rest);
-    return;
-  }
-
-  // Everything else → forward to run.ts.
-  // run.ts reads process.argv and expects the verb as argv[2].
-  if (RUN_TS_VERBS.has(command) || command.startsWith('--')) {
-    process.argv = [node, script, ...[command, ...rest].filter(Boolean)];
-    const { runPipeline } = await import('../run');
-    await runPipeline();
-    return;
-  }
-
-  console.error(`Unknown command: ${command}`);
-  console.log(HELP);
-  process.exit(1);
 }
 
 async function runExtensions(args: string[]) {

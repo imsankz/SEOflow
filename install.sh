@@ -58,6 +58,7 @@ PIPELINE_FILES=(
   "lib/neuronwriter.ts" "lib/audit-log.ts" "lib/ubersuggest-client.ts"
   "lib/learning.ts" "lib/generator.ts" "lib/publisher.ts"
   "lib/validator.ts" "lib/schema.ts" "lib/cluster.ts" "lib/content-brief.ts"
+  "lib/update-checker.ts"
   "lib/technical/psi.ts" "lib/content-quality/content-quality.ts"
   "lib/reports/reports.ts" "lib/reports/pdf-generator.ts"
   "lib/drift/drift.ts" "lib/backlinks/backlinks.ts"

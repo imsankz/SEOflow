@@ -335,10 +335,17 @@ async function cmdStatus(): Promise<void> {
   const pending = allFiles.length - completed;
   const flagged = Object.entries(posts).filter(([, p]) => p.flagged_for_manual);
   const gscPages = await parseGscPages(cfg.gscDays || 28);
+  const { getCurrentVersion, checkForUpdates } = await import('./lib/update-checker');
+  const currentVersion = getCurrentVersion(process.cwd());
+  const updateInfo = await checkForUpdates({ cwd: process.cwd(), currentVersion }).catch(() => null);
+  const versionLine = updateInfo?.updateAvailable && updateInfo.latestVersion
+    ? `${currentVersion} (update available: ${updateInfo.latestVersion})`
+    : `${currentVersion} (up to date)`;
 
   const lines: string[] = [
     `\n📊 SeoFlow Status — ${cfg.siteName}`,
     '─'.repeat(50),
+    `  Version:        ${versionLine}`,
     `  Posts total:    ${allFiles.length}`,
     `  Completed:      ${completed}`,
     `  Pending:        ${pending}`,

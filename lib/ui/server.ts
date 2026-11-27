@@ -8,6 +8,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { listArtifacts, readActivityLog } from '../agents';
+import { getCachedUpdateStatus, getCurrentVersion } from '../update-checker';
 
 export interface ApprovalItem {
   id: string;
@@ -142,8 +143,18 @@ function buildOverview(cwd: string) {
   const schedules = readSchedules(cwd);
   const reports = listReports(cwd);
   const pendingApprovals = approvals.filter((item) => item.status === 'pending').length;
+  const currentVersion = getCurrentVersion(cwd);
+  const cachedUpdate = getCachedUpdateStatus(cwd, currentVersion);
 
   return {
+    version: currentVersion,
+    update: cachedUpdate
+      ? {
+          updateAvailable: cachedUpdate.updateAvailable,
+          latestVersion: cachedUpdate.latestVersion,
+          checkedAt: cachedUpdate.checkedAt,
+        }
+      : null,
     pipeline: {
       status: pipeline.status,
       currentPhase: pipeline.currentPhase ?? 'intake',

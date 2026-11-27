@@ -15,13 +15,222 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// lib/update-checker.ts
+var update_checker_exports = {};
+__export(update_checker_exports, {
+  CURRENT_VERSION: () => CURRENT_VERSION,
+  DEFAULT_TIMEOUT_MS: () => DEFAULT_TIMEOUT_MS,
+  DEFAULT_TTL_MS: () => DEFAULT_TTL_MS,
+  GITHUB_PKG_URL: () => GITHUB_PKG_URL,
+  NPM_LATEST_URL: () => NPM_LATEST_URL,
+  checkForUpdates: () => checkForUpdates,
+  compareSemver: () => compareSemver,
+  formatUpdateNotice: () => formatUpdateNotice,
+  getCachedUpdateStatus: () => getCachedUpdateStatus,
+  getCurrentVersion: () => getCurrentVersion,
+  isNewerVersion: () => isNewerVersion,
+  resolveCachePath: () => resolveCachePath
+});
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+function parseSemver(version) {
+  const cleaned = version.trim().replace(/^v/i, "");
+  const match = cleaned.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    pre: match[4] || ""
+  };
+}
+function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  if (pa.pre && !pb.pre) return -1;
+  if (!pa.pre && pb.pre) return 1;
+  if (pa.pre === pb.pre) return 0;
+  return pa.pre > pb.pre ? 1 : -1;
+}
+function isNewerVersion(latest, current) {
+  return compareSemver(latest, current) > 0;
+}
+function getCurrentVersion(cwd = process.cwd()) {
+  const candidates = [
+    path.join(cwd, "package.json"),
+    path.join(cwd, ".seoflow", "package.json")
+  ];
+  for (const pkgPath of candidates) {
+    try {
+      if (!fs.existsSync(pkgPath)) continue;
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      if (pkg?.name === "@imsankz/seoflow" && typeof pkg?.version === "string") {
+        return pkg.version;
+      }
+    } catch {
+    }
+  }
+  return CURRENT_VERSION;
+}
+function resolveCachePath(cwd = process.cwd(), explicitPath) {
+  if (explicitPath) return explicitPath;
+  const seoflowDir = path.join(cwd, ".seoflow");
+  if (fs.existsSync(seoflowDir)) {
+    return path.join(seoflowDir, "data", "update-check.json");
+  }
+  return path.join(os.tmpdir(), "seoflow-update-check.json");
+}
+function readCache(cachePath2) {
+  try {
+    if (!fs.existsSync(cachePath2)) return null;
+    const raw = JSON.parse(fs.readFileSync(cachePath2, "utf8"));
+    if (raw && typeof raw.checkedAt === "string" && typeof raw.latestVersion === "string" && (raw.source === "npm" || raw.source === "github")) {
+      return raw;
+    }
+  } catch {
+  }
+  return null;
+}
+function writeCache(cachePath2, entry) {
+  try {
+    fs.mkdirSync(path.dirname(cachePath2), { recursive: true });
+    fs.writeFileSync(cachePath2, JSON.stringify(entry, null, 2) + "\n", "utf8");
+  } catch {
+  }
+}
+function getCachedUpdateStatus(cwd = process.cwd(), currentVersion = getCurrentVersion(cwd), cachePath2) {
+  const resolved = resolveCachePath(cwd, cachePath2);
+  const cached = readCache(resolved);
+  if (!cached) return null;
+  return {
+    currentVersion,
+    latestVersion: cached.latestVersion,
+    updateAvailable: isNewerVersion(cached.latestVersion, currentVersion),
+    checkedAt: cached.checkedAt,
+    source: "cache",
+    cached: true
+  };
+}
+async function fetchVersionFromUrl(url, fetchFn, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" }
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.version === "string" && data.version.trim() ? data.version.trim() : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function checkForUpdates(options = {}) {
+  const cwd = options.cwd ?? process.cwd();
+  const currentVersion = options.currentVersion ?? getCurrentVersion(cwd);
+  const force = Boolean(options.force);
+  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fetchFn = options.fetchFn ?? fetch;
+  const cachePath2 = resolveCachePath(cwd, options.cachePath);
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  if (!force && (process.env.SEOFLOW_NO_UPDATE_CHECK === "1" || process.env.NO_UPDATE_NOTIFIER === "1" || process.env.CI === "true")) {
+    return {
+      currentVersion,
+      latestVersion: null,
+      updateAvailable: false,
+      checkedAt: nowIso,
+      source: "skipped"
+    };
+  }
+  if (!force) {
+    const cached = readCache(cachePath2);
+    if (cached) {
+      const ageMs = Date.now() - Date.parse(cached.checkedAt);
+      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < ttlMs) {
+        return {
+          currentVersion,
+          latestVersion: cached.latestVersion,
+          updateAvailable: isNewerVersion(cached.latestVersion, currentVersion),
+          checkedAt: cached.checkedAt,
+          source: "cache",
+          cached: true
+        };
+      }
+    }
+  }
+  let latestVersion = await fetchVersionFromUrl(NPM_LATEST_URL, fetchFn, timeoutMs);
+  let source = "npm";
+  if (!latestVersion) {
+    latestVersion = await fetchVersionFromUrl(GITHUB_PKG_URL, fetchFn, timeoutMs);
+    source = "github";
+  }
+  if (!latestVersion) {
+    return {
+      currentVersion,
+      latestVersion: null,
+      updateAvailable: false,
+      checkedAt: nowIso,
+      source: "error",
+      error: "Unable to reach npm registry or GitHub to check for updates."
+    };
+  }
+  writeCache(cachePath2, {
+    checkedAt: nowIso,
+    latestVersion,
+    source
+  });
+  return {
+    currentVersion,
+    latestVersion,
+    updateAvailable: isNewerVersion(latestVersion, currentVersion),
+    checkedAt: nowIso,
+    source,
+    cached: false
+  };
+}
+function formatUpdateNotice(result, cwd = process.cwd()) {
+  if (!result.updateAvailable || !result.latestVersion) return "";
+  const hasLocalUpdater = fs.existsSync(path.join(cwd, ".seoflow", "update.sh"));
+  const lines = [
+    "",
+    `  \u256D\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256E`,
+    `  \u2502  Update available for SeoFlow: ${result.currentVersion} \u2192 ${result.latestVersion}`.padEnd(56) + "\u2502",
+    `  \u2502  Run: npm install -g @imsankz/seoflow@latest`.padEnd(56) + "\u2502"
+  ];
+  if (hasLocalUpdater) {
+    lines.push(`  \u2502  Or:  bash .seoflow/update.sh`.padEnd(56) + "\u2502");
+  }
+  lines.push(`  \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256F`);
+  return lines.join("\n");
+}
+var CURRENT_VERSION, NPM_LATEST_URL, GITHUB_PKG_URL, DEFAULT_TTL_MS, DEFAULT_TIMEOUT_MS;
+var init_update_checker = __esm({
+  "lib/update-checker.ts"() {
+    "use strict";
+    CURRENT_VERSION = "0.5.0";
+    NPM_LATEST_URL = "https://registry.npmjs.org/@imsankz/seoflow/latest";
+    GITHUB_PKG_URL = "https://raw.githubusercontent.com/imsankz/seoflow/main/package.json";
+    DEFAULT_TTL_MS = 24 * 60 * 60 * 1e3;
+    DEFAULT_TIMEOUT_MS = 2500;
+  }
+});
+
 // lib/init.ts
 var init_exports = {};
 __export(init_exports, {
   interactiveInit: () => interactiveInit
 });
-import fs from "fs";
-import path from "path";
+import fs2 from "fs";
+import path2 from "path";
 import readline from "readline";
 function ask(query, def = "") {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -35,8 +244,8 @@ function ask(query, def = "") {
 }
 async function interactiveInit() {
   const cwd = process.cwd();
-  const configPath = path.join(cwd, "seoflow.config.json");
-  if (fs.existsSync(configPath)) {
+  const configPath = path2.join(cwd, "seoflow.config.json");
+  if (fs2.existsSync(configPath)) {
     console.log("\n  \u26A0\uFE0F  seoflow.config.json already exists. Delete it first to reconfigure.\n");
     return;
   }
@@ -85,18 +294,18 @@ async function interactiveInit() {
       majorCities: []
     }
   };
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
+  fs2.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
   console.log(`
   \u2705 seoflow.config.json created`);
-  const dataDir = path.join(cwd, ".seoflow", "data");
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
+  const dataDir = path2.join(cwd, ".seoflow", "data");
+  if (!fs2.existsSync(dataDir)) {
+    fs2.mkdirSync(dataDir, { recursive: true });
     console.log("  \u2705 .seoflow/data/ created");
   }
   try {
-    const pkgPath = path.join(cwd, "package.json");
-    if (fs.existsSync(pkgPath)) {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    const pkgPath = path2.join(cwd, "package.json");
+    if (fs2.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs2.readFileSync(pkgPath, "utf8"));
       pkg.scripts = {
         ...pkg.scripts,
         seoflow: "npx tsx .seoflow/run.ts",
@@ -105,17 +314,17 @@ async function interactiveInit() {
         "seoflow:generate": "npx tsx .seoflow/run.ts generate",
         "seoflow:publish": "npx tsx .seoflow/run.ts publish"
       };
-      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+      fs2.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
       console.log("  \u2705 npm scripts added to package.json");
     }
   } catch {
   }
   try {
-    const gitignorePath = path.join(cwd, ".gitignore");
-    if (fs.existsSync(gitignorePath)) {
-      const content = fs.readFileSync(gitignorePath, "utf8");
+    const gitignorePath = path2.join(cwd, ".gitignore");
+    if (fs2.existsSync(gitignorePath)) {
+      const content = fs2.readFileSync(gitignorePath, "utf8");
       if (!content.includes(".seoflow/data/")) {
-        fs.appendFileSync(gitignorePath, "\n# SeoFlow generated data\n.seoflow/data/\n");
+        fs2.appendFileSync(gitignorePath, "\n# SeoFlow generated data\n.seoflow/data/\n");
         console.log("  \u2705 Added .seoflow/data/ to .gitignore");
       }
     }
@@ -136,12 +345,12 @@ var init_init = __esm({
 });
 
 // lib/brain/index.ts
-import fs2 from "node:fs";
-import path2 from "node:path";
+import fs3 from "node:fs";
+import path3 from "node:path";
 function ensureDir() {
   const dir = BRAIN_DIR();
-  if (!fs2.existsSync(dir)) {
-    fs2.mkdirSync(dir, { recursive: true });
+  if (!fs3.existsSync(dir)) {
+    fs3.mkdirSync(dir, { recursive: true });
   }
 }
 function hotToYaml(hot) {
@@ -191,11 +400,11 @@ function hotToYaml(hot) {
 }
 function readBrain() {
   const hpath = HOT_PATH();
-  if (!fs2.existsSync(hpath)) {
+  if (!fs3.existsSync(hpath)) {
     return { ...DEFAULT_HOT, lastUpdated: (/* @__PURE__ */ new Date()).toISOString() };
   }
   try {
-    const raw = fs2.readFileSync(hpath, "utf-8");
+    const raw = fs3.readFileSync(hpath, "utf-8");
     const match = raw.match(/^---\n([\s\S]*?)\n---/);
     if (!match) return { ...DEFAULT_HOT };
     const frontmatter = {};
@@ -338,7 +547,7 @@ function writeBrain(hot) {
   ensureDir();
   const existing = readBrain();
   const merged = { ...existing, ...hot, lastUpdated: (/* @__PURE__ */ new Date()).toISOString() };
-  fs2.writeFileSync(HOT_PATH(), hotToYaml(merged));
+  fs3.writeFileSync(HOT_PATH(), hotToYaml(merged));
 }
 function appendLog(entry) {
   ensureDir();
@@ -347,13 +556,13 @@ function appendLog(entry) {
 ${entry.step ? `  - step: ${entry.step}
 ` : ""}${entry.detail ? `  - detail: ${entry.detail}
 ` : ""}`;
-  fs2.appendFileSync(LOG_PATH(), logLine);
+  fs3.appendFileSync(LOG_PATH(), logLine);
 }
 function readLog(limit = 20) {
   const lpath = LOG_PATH();
-  if (!fs2.existsSync(lpath)) return [];
+  if (!fs3.existsSync(lpath)) return [];
   try {
-    const raw = fs2.readFileSync(lpath, "utf-8");
+    const raw = fs3.readFileSync(lpath, "utf-8");
     const lines = raw.split("\n").filter((l) => l.startsWith("- **"));
     const entries = [];
     for (const line of lines.slice(-limit)) {
@@ -414,9 +623,9 @@ var BRAIN_DIR, HOT_PATH, LOG_PATH, DEFAULT_HOT;
 var init_brain = __esm({
   "lib/brain/index.ts"() {
     "use strict";
-    BRAIN_DIR = () => path2.join(process.cwd(), ".seoflow", "brain");
-    HOT_PATH = () => path2.join(BRAIN_DIR(), "hot.md");
-    LOG_PATH = () => path2.join(BRAIN_DIR(), "log.md");
+    BRAIN_DIR = () => path3.join(process.cwd(), ".seoflow", "brain");
+    HOT_PATH = () => path3.join(BRAIN_DIR(), "hot.md");
+    LOG_PATH = () => path3.join(BRAIN_DIR(), "log.md");
     DEFAULT_HOT = {
       brain_schema: "seoflow-brain.v1",
       lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
@@ -438,18 +647,18 @@ __export(scheduler_exports, {
   removeSchedule: () => removeSchedule,
   saveSchedules: () => saveSchedules
 });
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 function getSchedulesPath(cwd = process.cwd()) {
-  return path3.join(cwd, SCHEDULES_REL_PATH);
+  return path4.join(cwd, SCHEDULES_REL_PATH);
 }
 function loadSchedules(cwd = process.cwd()) {
   const filePath = getSchedulesPath(cwd);
-  if (!fs3.existsSync(filePath)) {
+  if (!fs4.existsSync(filePath)) {
     return [];
   }
   try {
-    const raw = fs3.readFileSync(filePath, "utf-8");
+    const raw = fs4.readFileSync(filePath, "utf-8");
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -458,11 +667,11 @@ function loadSchedules(cwd = process.cwd()) {
 }
 function saveSchedules(jobs, cwd = process.cwd()) {
   const filePath = getSchedulesPath(cwd);
-  const dir = path3.dirname(filePath);
-  if (!fs3.existsSync(dir)) {
-    fs3.mkdirSync(dir, { recursive: true });
+  const dir = path4.dirname(filePath);
+  if (!fs4.existsSync(dir)) {
+    fs4.mkdirSync(dir, { recursive: true });
   }
-  fs3.writeFileSync(filePath, JSON.stringify(jobs, null, 2) + "\n", "utf-8");
+  fs4.writeFileSync(filePath, JSON.stringify(jobs, null, 2) + "\n", "utf-8");
 }
 function addSchedule(input, cwd = process.cwd()) {
   const job = {
@@ -531,8 +740,8 @@ jobs:
 }
 function initSchedules(cwd = process.cwd()) {
   const schedulesPath = getSchedulesPath(cwd);
-  const workflowPath = path3.join(cwd, WORKFLOW_REL_PATH);
-  if (!fs3.existsSync(schedulesPath)) {
+  const workflowPath = path4.join(cwd, WORKFLOW_REL_PATH);
+  if (!fs4.existsSync(schedulesPath)) {
     const defaultJob = {
       id: "weekly-audit",
       name: "Weekly SEO Audit & Drift Check",
@@ -543,12 +752,12 @@ function initSchedules(cwd = process.cwd()) {
     };
     saveSchedules([defaultJob], cwd);
   }
-  if (!fs3.existsSync(workflowPath)) {
-    const workflowDir = path3.dirname(workflowPath);
-    if (!fs3.existsSync(workflowDir)) {
-      fs3.mkdirSync(workflowDir, { recursive: true });
+  if (!fs4.existsSync(workflowPath)) {
+    const workflowDir = path4.dirname(workflowPath);
+    if (!fs4.existsSync(workflowDir)) {
+      fs4.mkdirSync(workflowDir, { recursive: true });
     }
-    fs3.writeFileSync(workflowPath, generateGithubCronWorkflow(), "utf-8");
+    fs4.writeFileSync(workflowPath, generateGithubCronWorkflow(), "utf-8");
   }
   return { schedulesPath, workflowPath };
 }
@@ -556,8 +765,8 @@ var SCHEDULES_REL_PATH, WORKFLOW_REL_PATH;
 var init_scheduler = __esm({
   "lib/scheduler/index.ts"() {
     "use strict";
-    SCHEDULES_REL_PATH = path3.join(".seoflow", "data", "schedules.json");
-    WORKFLOW_REL_PATH = path3.join(".github", "workflows", "seoflow-cron.yml");
+    SCHEDULES_REL_PATH = path4.join(".seoflow", "data", "schedules.json");
+    WORKFLOW_REL_PATH = path4.join(".github", "workflows", "seoflow-cron.yml");
   }
 });
 
@@ -567,8 +776,8 @@ __export(server_exports, {
   handleMcpRequest: () => handleMcpRequest,
   startMcpServer: () => startMcpServer
 });
-import fs4 from "node:fs";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
 import readline2 from "node:readline";
 function okResponse(id, result) {
   return { jsonrpc: "2.0", id, result };
@@ -587,9 +796,9 @@ function textResult(payload) {
   };
 }
 function readJsonIfExists(filePath) {
-  if (!fs4.existsSync(filePath)) return null;
+  if (!fs5.existsSync(filePath)) return null;
   try {
-    return JSON.parse(fs4.readFileSync(filePath, "utf-8"));
+    return JSON.parse(fs5.readFileSync(filePath, "utf-8"));
   } catch {
     return null;
   }
@@ -608,10 +817,10 @@ function parseAgentFrontmatter(raw, fallbackName) {
   };
 }
 function listAgents(agentsDir) {
-  if (!fs4.existsSync(agentsDir)) return [];
-  const files = fs4.readdirSync(agentsDir).filter((f) => f.endsWith(".md")).sort();
+  if (!fs5.existsSync(agentsDir)) return [];
+  const files = fs5.readdirSync(agentsDir).filter((f) => f.endsWith(".md")).sort();
   return files.map((file) => {
-    const raw = fs4.readFileSync(path4.join(agentsDir, file), "utf-8");
+    const raw = fs5.readFileSync(path5.join(agentsDir, file), "utf-8");
     const fallbackName = file.replace(/\.md$/, "");
     const meta = parseAgentFrontmatter(raw, fallbackName);
     return {
@@ -623,17 +832,17 @@ function listAgents(agentsDir) {
 }
 function handleToolCall(name, args, deps) {
   const cwd = deps.cwd ?? process.cwd();
-  const agentsDir = deps.agentsDir ?? path4.join(cwd, "agents");
+  const agentsDir = deps.agentsDir ?? path5.join(cwd, "agents");
   switch (name) {
     case "seoflow_status": {
-      const statePath = path4.join(cwd, ".seoflow", "data", "pipeline-state.json");
+      const statePath = path5.join(cwd, ".seoflow", "data", "pipeline-state.json");
       const pipelineState = readJsonIfExists(statePath);
       let brainSummary;
-      if (path4.resolve(cwd) === path4.resolve(process.cwd())) {
+      if (path5.resolve(cwd) === path5.resolve(process.cwd())) {
         brainSummary = readBrainSummary();
       } else {
-        const hotPath = path4.join(cwd, ".seoflow", "brain", "hot.md");
-        brainSummary = fs4.existsSync(hotPath) ? fs4.readFileSync(hotPath, "utf-8") : "No brain state initialized.";
+        const hotPath = path5.join(cwd, ".seoflow", "brain", "hot.md");
+        brainSummary = fs5.existsSync(hotPath) ? fs5.readFileSync(hotPath, "utf-8") : "No brain state initialized.";
       }
       return {
         ok: true,
@@ -649,10 +858,10 @@ function handleToolCall(name, args, deps) {
     }
     case "seoflow_brain_read": {
       const logLinesLimit = typeof args.logLines === "number" && args.logLines > 0 ? Math.floor(args.logLines) : 50;
-      const hotPath = path4.join(cwd, ".seoflow", "brain", "hot.md");
-      const logPath = path4.join(cwd, ".seoflow", "brain", "log.md");
-      const hot = fs4.existsSync(hotPath) ? fs4.readFileSync(hotPath, "utf-8") : null;
-      const logLines = fs4.existsSync(logPath) ? fs4.readFileSync(logPath, "utf-8").split(/\r?\n/).filter((line) => line.length > 0).slice(-logLinesLimit) : [];
+      const hotPath = path5.join(cwd, ".seoflow", "brain", "hot.md");
+      const logPath = path5.join(cwd, ".seoflow", "brain", "log.md");
+      const hot = fs5.existsSync(hotPath) ? fs5.readFileSync(hotPath, "utf-8") : null;
+      const logLines = fs5.existsSync(logPath) ? fs5.readFileSync(logPath, "utf-8").split(/\r?\n/).filter((line) => line.length > 0).slice(-logLinesLimit) : [];
       return {
         ok: true,
         value: textResult({ hot, logLines })
@@ -696,14 +905,14 @@ function handleToolCall(name, args, deps) {
     }
     case "seoflow_activity_log": {
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : 20;
-      const logPath = path4.join(cwd, ".seoflow", "data", "agent-activity.jsonl");
-      if (!fs4.existsSync(logPath)) {
+      const logPath = path5.join(cwd, ".seoflow", "data", "agent-activity.jsonl");
+      if (!fs5.existsSync(logPath)) {
         return {
           ok: true,
           value: textResult({ count: 0, entries: [] })
         };
       }
-      const lines = fs4.readFileSync(logPath, "utf-8").split(/\r?\n/).filter((line) => line.trim().length > 0).slice(-limit);
+      const lines = fs5.readFileSync(logPath, "utf-8").split(/\r?\n/).filter((line) => line.trim().length > 0).slice(-limit);
       const entries = lines.map((line) => {
         try {
           return JSON.parse(line);
@@ -796,7 +1005,7 @@ var init_server = __esm({
     PROTOCOL_VERSION = "2024-11-05";
     SERVER_INFO = {
       name: "seoflow",
-      version: "0.4.0"
+      version: "0.5.0"
     };
     TOOLS = [
       {
@@ -877,8 +1086,8 @@ var init_types = __esm({
 });
 
 // lib/agents/policy.ts
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import path6 from "node:path";
 function nextActivityId() {
   _activityCounter++;
   const ts = Date.now().toString(36);
@@ -904,12 +1113,12 @@ function checkCapability(agentId, required, policy) {
 }
 function loadPolicyFromConfig(cwd) {
   const baseDir = cwd ?? process.cwd();
-  const configPath = path5.join(baseDir, "seoflow.config.json");
-  if (!fs5.existsSync(configPath)) {
+  const configPath = path6.join(baseDir, "seoflow.config.json");
+  if (!fs6.existsSync(configPath)) {
     return { ...DEFAULT_POLICY };
   }
   try {
-    const raw = JSON.parse(fs5.readFileSync(configPath, "utf-8"));
+    const raw = JSON.parse(fs6.readFileSync(configPath, "utf-8"));
     const perms = raw?.permissions;
     if (!perms || typeof perms !== "object") {
       return { ...DEFAULT_POLICY };
@@ -925,7 +1134,7 @@ function loadPolicyFromConfig(cwd) {
 }
 function getActivityLogPath(cwd) {
   const baseDir = cwd ?? process.cwd();
-  return path5.join(baseDir, ".seoflow", "data", "agent-activity.jsonl");
+  return path6.join(baseDir, ".seoflow", "data", "agent-activity.jsonl");
 }
 function recordActivity(entry, cwd) {
   const fullEntry = {
@@ -934,17 +1143,17 @@ function recordActivity(entry, cwd) {
     ...entry
   };
   const logPath = getActivityLogPath(cwd);
-  fs5.mkdirSync(path5.dirname(logPath), { recursive: true });
-  fs5.appendFileSync(logPath, `${JSON.stringify(fullEntry)}
+  fs6.mkdirSync(path6.dirname(logPath), { recursive: true });
+  fs6.appendFileSync(logPath, `${JSON.stringify(fullEntry)}
 `, "utf-8");
   return fullEntry;
 }
 function readActivityLog(limit, cwd) {
   const logPath = getActivityLogPath(cwd);
-  if (!fs5.existsSync(logPath)) {
+  if (!fs6.existsSync(logPath)) {
     return [];
   }
-  const raw = fs5.readFileSync(logPath, "utf-8");
+  const raw = fs6.readFileSync(logPath, "utf-8");
   const entries = [];
   for (const line of raw.split("\n")) {
     const trimmed = line.trim();
@@ -978,8 +1187,8 @@ var init_policy = __esm({
 });
 
 // lib/agents/artifacts.ts
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 function nextArtifactId() {
   _artifactCounter++;
   const ts = Date.now().toString(36);
@@ -991,7 +1200,7 @@ function sanitizeSegment(segment) {
 }
 function getArtifactsRoot(cwd) {
   const baseDir = cwd ?? process.cwd();
-  return path6.join(baseDir, ".seoflow", "data", "artifacts");
+  return path7.join(baseDir, ".seoflow", "data", "artifacts");
 }
 function emitArtifact(input, cwd) {
   const artifact = {
@@ -999,19 +1208,19 @@ function emitArtifact(input, cwd) {
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     ...input
   };
-  const runDir = path6.join(getArtifactsRoot(cwd), sanitizeSegment(input.runId));
-  fs6.mkdirSync(runDir, { recursive: true });
-  const filePath = path6.join(runDir, `${sanitizeSegment(artifact.id)}.json`);
-  fs6.writeFileSync(filePath, JSON.stringify(artifact, null, 2), "utf-8");
+  const runDir = path7.join(getArtifactsRoot(cwd), sanitizeSegment(input.runId));
+  fs7.mkdirSync(runDir, { recursive: true });
+  const filePath = path7.join(runDir, `${sanitizeSegment(artifact.id)}.json`);
+  fs7.writeFileSync(filePath, JSON.stringify(artifact, null, 2), "utf-8");
   return artifact;
 }
 function readArtifactsFromDir(dirPath) {
-  if (!fs6.existsSync(dirPath)) return [];
+  if (!fs7.existsSync(dirPath)) return [];
   const artifacts = [];
-  for (const file of fs6.readdirSync(dirPath)) {
+  for (const file of fs7.readdirSync(dirPath)) {
     if (!file.endsWith(".json")) continue;
     try {
-      const parsed = JSON.parse(fs6.readFileSync(path6.join(dirPath, file), "utf-8"));
+      const parsed = JSON.parse(fs7.readFileSync(path7.join(dirPath, file), "utf-8"));
       artifacts.push(parsed);
     } catch {
     }
@@ -1019,7 +1228,7 @@ function readArtifactsFromDir(dirPath) {
   return artifacts;
 }
 function readArtifactsForRun(runId, cwd) {
-  const runDir = path6.join(getArtifactsRoot(cwd), sanitizeSegment(runId));
+  const runDir = path7.join(getArtifactsRoot(cwd), sanitizeSegment(runId));
   return readArtifactsFromDir(runDir).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 function listArtifacts(runId, cwd) {
@@ -1027,11 +1236,11 @@ function listArtifacts(runId, cwd) {
     return readArtifactsForRun(runId, cwd);
   }
   const root = getArtifactsRoot(cwd);
-  if (!fs6.existsSync(root)) return [];
+  if (!fs7.existsSync(root)) return [];
   const all = [];
-  for (const entry of fs6.readdirSync(root, { withFileTypes: true })) {
+  for (const entry of fs7.readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    all.push(...readArtifactsFromDir(path6.join(root, entry.name)));
+    all.push(...readArtifactsFromDir(path7.join(root, entry.name)));
   }
   return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
@@ -1120,8 +1329,8 @@ var init_anthropic = __esm({
 });
 
 // lib/providers/claude-cli.ts
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 async function spawnCapture(bin, args, opts) {
   const { spawn } = await import("node:child_process");
   return new Promise((resolve) => {
@@ -1161,9 +1370,9 @@ var init_claude_cli = __esm({
         const installed = probe.exitCode === 0;
         let authed = false;
         if (installed) {
-          const authPath = path7.join(process.env.HOME ?? "", ".claude", "auth.json");
-          const authTomlPath = path7.join(process.env.HOME ?? "", ".claude", "auth.toml");
-          authed = fs7.existsSync(authPath) || fs7.existsSync(authTomlPath);
+          const authPath = path8.join(process.env.HOME ?? "", ".claude", "auth.json");
+          const authTomlPath = path8.join(process.env.HOME ?? "", ".claude", "auth.toml");
+          authed = fs8.existsSync(authPath) || fs8.existsSync(authTomlPath);
         }
         return {
           id: "claude-cli",
@@ -1197,8 +1406,8 @@ ${input.messages.map((m) => `${m.role === "user" ? "USER" : "ASSISTANT"}: ${m.co
 });
 
 // lib/providers/codex-cli.ts
-import fs8 from "node:fs";
-import path8 from "node:path";
+import fs9 from "node:fs";
+import path9 from "node:path";
 async function spawnChild(bin, args, opts) {
   const { spawn } = await import("node:child_process");
   return new Promise((resolve) => {
@@ -1228,9 +1437,9 @@ var init_codex_cli = __esm({
       async availability() {
         const probe = await spawnChild(BIN2, ["--version"], { timeoutMs: 5e3 });
         const installed = probe.exitCode === 0;
-        const authPath = path8.join(process.env.HOME ?? "", ".codex", "auth.json");
-        const authTomlPath = path8.join(process.env.HOME ?? "", ".codex", "auth.toml");
-        const authed = installed && (fs8.existsSync(authPath) || fs8.existsSync(authTomlPath));
+        const authPath = path9.join(process.env.HOME ?? "", ".codex", "auth.json");
+        const authTomlPath = path9.join(process.env.HOME ?? "", ".codex", "auth.toml");
+        const authed = installed && (fs9.existsSync(authPath) || fs9.existsSync(authTomlPath));
         return {
           id: "codex-cli",
           name: "Codex (via codex CLI)",
@@ -1260,8 +1469,8 @@ ${input.messages.map((m) => `${m.role === "user" ? "" : "(assistant) "}${m.conte
 });
 
 // lib/providers/gemini-cli.ts
-import fs9 from "node:fs";
-import path9 from "node:path";
+import fs10 from "node:fs";
+import path10 from "node:path";
 async function spawnChild2(bin, args, opts) {
   const { spawn } = await import("node:child_process");
   return new Promise((resolve) => {
@@ -1293,11 +1502,11 @@ var init_gemini_cli = __esm({
         const probe = await spawnChild2(BIN3, ["--version"], { timeoutMs: 5e3 });
         const installed = probe.exitCode === 0;
         const credCandidates = [
-          path9.join(process.env.HOME ?? "", ".gemini", "oauth_creds.json"),
-          path9.join(process.env.HOME ?? "", ".gemini", "creds.json"),
-          path9.join(process.env.HOME ?? "", ".config", "gemini", "auth.json")
+          path10.join(process.env.HOME ?? "", ".gemini", "oauth_creds.json"),
+          path10.join(process.env.HOME ?? "", ".gemini", "creds.json"),
+          path10.join(process.env.HOME ?? "", ".config", "gemini", "auth.json")
         ];
-        const authed = installed && credCandidates.some((p) => fs9.existsSync(p));
+        const authed = installed && credCandidates.some((p) => fs10.existsSync(p));
         return {
           id: "gemini-cli",
           name: "Gemini (via gemini CLI)",
@@ -1629,13 +1838,13 @@ __export(config_exports, {
   loadConfig: () => loadConfig,
   resetConfig: () => resetConfig
 });
-import fs10 from "fs";
-import path10 from "path";
+import fs11 from "fs";
+import path11 from "path";
 function findRoot() {
   let dir = process.cwd();
   for (let i = 0; i < 10; i++) {
-    if (fs10.existsSync(path10.join(dir, CONFIG_FILE))) return dir;
-    const p = path10.dirname(dir);
+    if (fs11.existsSync(path11.join(dir, CONFIG_FILE))) return dir;
+    const p = path11.dirname(dir);
     if (p === dir) break;
     dir = p;
   }
@@ -1644,20 +1853,20 @@ function findRoot() {
 function loadConfig() {
   if (_config) return _config;
   const root = findRoot();
-  const p = path10.join(root, CONFIG_FILE);
-  if (!fs10.existsSync(p)) {
+  const p = path11.join(root, CONFIG_FILE);
+  if (!fs11.existsSync(p)) {
     throw new Error(`No ${CONFIG_FILE} found. Run \`npx seoflow init\` first.`);
   }
   let raw;
   try {
-    raw = JSON.parse(fs10.readFileSync(p, "utf8"));
+    raw = JSON.parse(fs11.readFileSync(p, "utf8"));
   } catch (e) {
     throw new Error(`Invalid JSON in ${CONFIG_FILE}: ${e instanceof Error ? e.message : e}`);
   }
   if (!raw || typeof raw !== "object") {
     throw new Error(`${CONFIG_FILE} must be a JSON object.`);
   }
-  const r = (s) => path10.resolve(root, s);
+  const r = (s) => path11.resolve(root, s);
   _config = {
     ...raw,
     postsDir: r(raw.postsDir),
@@ -1665,7 +1874,7 @@ function loadConfig() {
     gscQueriesCsv: r(raw.gscQueriesCsv),
     auditLogPath: r(raw.auditLogPath),
     keywordCachePath: r(raw.keywordCachePath),
-    gapQueuePath: raw.gapQueuePath ? r(raw.gapQueuePath) : path10.resolve(root, "data/content-gaps.json")
+    gapQueuePath: raw.gapQueuePath ? r(raw.gapQueuePath) : path11.resolve(root, "data/content-gaps.json")
   };
   return _config;
 }
@@ -2158,24 +2367,24 @@ var init_providers = __esm({
 });
 
 // lib/agents/runner.ts
-import fs11 from "node:fs";
-import path11 from "node:path";
+import fs12 from "node:fs";
+import path12 from "node:path";
 import { fileURLToPath } from "node:url";
 function getPackageAgentsDir() {
   const thisFile = fileURLToPath(import.meta.url);
-  return path11.resolve(path11.dirname(thisFile), "..", "..", "agents");
+  return path12.resolve(path12.dirname(thisFile), "..", "..", "agents");
 }
 function getAgentSearchDirs(cwd) {
   const baseDir = cwd ?? process.cwd();
   const candidates = [
-    path11.join(baseDir, ".seoflow", "agents"),
-    path11.join(baseDir, "agents"),
+    path12.join(baseDir, ".seoflow", "agents"),
+    path12.join(baseDir, "agents"),
     getPackageAgentsDir()
   ];
   return Array.from(new Set(candidates));
 }
 function parseAgentMarkdown(filePath, fallbackId) {
-  const raw = fs11.readFileSync(filePath, "utf-8");
+  const raw = fs12.readFileSync(filePath, "utf-8");
   let name = fallbackId;
   let description = "";
   let body = raw;
@@ -2204,12 +2413,12 @@ function parseAgentMarkdown(filePath, fallbackId) {
 function listAvailableAgents(cwd) {
   const byId = /* @__PURE__ */ new Map();
   for (const dir of getAgentSearchDirs(cwd)) {
-    if (!fs11.existsSync(dir)) continue;
-    for (const file of fs11.readdirSync(dir)) {
+    if (!fs12.existsSync(dir)) continue;
+    for (const file of fs12.readdirSync(dir)) {
       if (!file.endsWith(".md")) continue;
       const id = file.slice(0, -3);
       if (byId.has(id)) continue;
-      const fullPath = path11.join(dir, file);
+      const fullPath = path12.join(dir, file);
       const parsed = parseAgentMarkdown(fullPath, id);
       byId.set(id, {
         id,
@@ -2224,8 +2433,8 @@ function listAvailableAgents(cwd) {
 function findAgentFile(agentId, cwd) {
   const filename = agentId.endsWith(".md") ? agentId : `${agentId}.md`;
   for (const dir of getAgentSearchDirs(cwd)) {
-    const candidate = path11.join(dir, filename);
-    if (fs11.existsSync(candidate)) {
+    const candidate = path12.join(dir, filename);
+    if (fs12.existsSync(candidate)) {
       return candidate;
     }
   }
@@ -2486,21 +2695,21 @@ __export(server_exports2, {
   startUiServer: () => startUiServer
 });
 import http from "node:http";
-import fs12 from "node:fs";
-import path12 from "node:path";
+import fs13 from "node:fs";
+import path13 from "node:path";
 function readJsonFile(filePath, fallback) {
-  if (!fs12.existsSync(filePath)) {
+  if (!fs13.existsSync(filePath)) {
     return fallback;
   }
   try {
-    const raw = fs12.readFileSync(filePath, "utf-8");
+    const raw = fs13.readFileSync(filePath, "utf-8");
     return JSON.parse(raw);
   } catch {
     return fallback;
   }
 }
 function getDataPath(cwd, filename) {
-  return path12.join(cwd, ".seoflow", "data", filename);
+  return path13.join(cwd, ".seoflow", "data", filename);
 }
 function readPipelineState(cwd) {
   const fallback = {
@@ -2531,16 +2740,16 @@ function readApprovals(cwd) {
 }
 function writeApprovals(cwd, approvals) {
   const filePath = getDataPath(cwd, "approvals.json");
-  fs12.mkdirSync(path12.dirname(filePath), { recursive: true });
-  fs12.writeFileSync(filePath, JSON.stringify(approvals, null, 2) + "\n", "utf-8");
+  fs13.mkdirSync(path13.dirname(filePath), { recursive: true });
+  fs13.writeFileSync(filePath, JSON.stringify(approvals, null, 2) + "\n", "utf-8");
 }
 function listReports(cwd) {
-  const reportsDir = path12.join(cwd, ".seoflow", "reports");
-  if (!fs12.existsSync(reportsDir)) {
+  const reportsDir = path13.join(cwd, ".seoflow", "reports");
+  if (!fs13.existsSync(reportsDir)) {
     return [];
   }
   try {
-    return fs12.readdirSync(reportsDir, { withFileTypes: true }).filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => entry.name).sort();
+    return fs13.readdirSync(reportsDir, { withFileTypes: true }).filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => entry.name).sort();
   } catch {
     return [];
   }
@@ -2568,7 +2777,15 @@ function buildOverview(cwd) {
   const schedules = readSchedules(cwd);
   const reports = listReports(cwd);
   const pendingApprovals = approvals.filter((item) => item.status === "pending").length;
+  const currentVersion = getCurrentVersion(cwd);
+  const cachedUpdate = getCachedUpdateStatus(cwd, currentVersion);
   return {
+    version: currentVersion,
+    update: cachedUpdate ? {
+      updateAvailable: cachedUpdate.updateAvailable,
+      latestVersion: cachedUpdate.latestVersion,
+      checkedAt: cachedUpdate.checkedAt
+    } : null,
     pipeline: {
       status: pipeline.status,
       currentPhase: pipeline.currentPhase ?? "intake",
@@ -2908,28 +3125,29 @@ var init_server2 = __esm({
   "lib/ui/server.ts"() {
     "use strict";
     init_agents();
+    init_update_checker();
     DEFAULT_PORT = 4310;
     APPROVAL_ACTION_RE = /^\/api\/approvals\/([^/]+)\/(approve|reject)$/;
   }
 });
 
 // lib/env-loader.ts
-import fs13 from "fs";
-import path13 from "path";
+import fs14 from "fs";
+import path14 from "path";
 function findRoot2() {
   let dir = process.cwd();
   for (let i = 0; i < 10; i++) {
-    if (fs13.existsSync(path13.join(dir, "seoflow.config.json"))) return dir;
-    if (fs13.existsSync(path13.join(dir, ".env.local"))) return dir;
-    const p = path13.dirname(dir);
+    if (fs14.existsSync(path14.join(dir, "seoflow.config.json"))) return dir;
+    if (fs14.existsSync(path14.join(dir, ".env.local"))) return dir;
+    const p = path14.dirname(dir);
     if (p === dir) break;
     dir = p;
   }
   return process.cwd();
 }
 function loadEnv() {
-  if (!fs13.existsSync(ENV_FILE)) return;
-  for (const line of fs13.readFileSync(ENV_FILE, "utf8").split(/\r?\n/)) {
+  if (!fs14.existsSync(ENV_FILE)) return;
+  for (const line of fs14.readFileSync(ENV_FILE, "utf8").split(/\r?\n/)) {
     const l = line.trim();
     if (!l || l.startsWith("#")) continue;
     const eq = l.indexOf("=");
@@ -2946,7 +3164,7 @@ var init_env_loader = __esm({
   "lib/env-loader.ts"() {
     "use strict";
     ROOT = findRoot2();
-    ENV_FILE = path13.join(ROOT, ".env.local");
+    ENV_FILE = path14.join(ROOT, ".env.local");
   }
 });
 
@@ -2968,7 +3186,7 @@ async function getAccessToken() {
     return null;
   }
 }
-function gscPost(path38, body, token, quotaProject) {
+function gscPost(path39, body, token, quotaProject) {
   const BASE = "searchconsole.googleapis.com";
   const API = "/webmasters/v3";
   const payload = JSON.stringify(body);
@@ -2984,7 +3202,7 @@ function gscPost(path38, body, token, quotaProject) {
     const req = https.request(
       {
         hostname: BASE,
-        path: API + path38,
+        path: API + path39,
         method: "POST",
         headers
       },
@@ -3027,9 +3245,9 @@ function getSiteProperty() {
 }
 function urlToSlug(url) {
   const cfg = loadConfig();
-  const path38 = url.replace(/^https?:\/\/[^/]+/, "");
+  const path39 = url.replace(/^https?:\/\/[^/]+/, "");
   const blogPrefix = cfg.blogPrefix || "/blog/";
-  return path38.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
+  return path39.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
 }
 async function isGscApiAvailable() {
   if (_available !== null) return _available;
@@ -3116,7 +3334,7 @@ var init_gsc_client = __esm({
 });
 
 // lib/gsc-parser.ts
-import fs14 from "fs";
+import fs15 from "fs";
 async function detectGscSource() {
   if (_sourceChecked) return _usingApi ? "api" : "csv";
   _usingApi = await isGscApiAvailable();
@@ -3176,8 +3394,8 @@ function parseGscPagesFromCsv() {
   const map = {};
   const cfg = loadConfig();
   const p = cfg.gscPagesCsv;
-  if (!p || !fs14.existsSync(p) || !fs14.statSync(p).isFile()) return map;
-  const lines = fs14.readFileSync(p, "utf8").trim().split("\n");
+  if (!p || !fs15.existsSync(p) || !fs15.statSync(p).isFile()) return map;
+  const lines = fs15.readFileSync(p, "utf8").trim().split("\n");
   if (lines.length < 2) return map;
   const cols = detectColumns(lines[0]);
   if (!cols) {
@@ -3189,8 +3407,8 @@ function parseGscPagesFromCsv() {
     const parts = line.split(",");
     if (parts.length < 4) continue;
     const url = parts[cols.url].trim().replace(/"/g, "");
-    const path38 = url.replace(/^https?:\/\/[^/]+/, "");
-    const slug = path38.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
+    const path39 = url.replace(/^https?:\/\/[^/]+/, "");
+    const slug = path39.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
     map[slug] = {
       url,
       clicks: parseInt(parts[cols.clicks]) || 0,
@@ -3204,8 +3422,8 @@ function parseGscPagesFromCsv() {
 function parseGscQueriesFromCsv() {
   const map = {};
   const p = loadConfig().gscQueriesCsv;
-  if (!p || !fs14.existsSync(p) || !fs14.statSync(p).isFile()) return map;
-  const lines = fs14.readFileSync(p, "utf8").trim().split("\n");
+  if (!p || !fs15.existsSync(p) || !fs15.statSync(p).isFile()) return map;
+  const lines = fs15.readFileSync(p, "utf8").trim().split("\n");
   if (lines.length < 2) return map;
   for (const line of lines.slice(1)) {
     const parts = line.split(",");
@@ -3248,15 +3466,15 @@ var init_gsc_parser = __esm({
 });
 
 // lib/audit-log.ts
-import fs15 from "fs";
-import path14 from "path";
+import fs16 from "fs";
+import path15 from "path";
 function loadAuditLog() {
   const p = getAuditLogPath();
-  if (!fs15.existsSync(p)) {
+  if (!fs16.existsSync(p)) {
     return { version: "1.0", last_run: null, posts: {} };
   }
   try {
-    const log = JSON.parse(fs15.readFileSync(p, "utf8"));
+    const log = JSON.parse(fs16.readFileSync(p, "utf8"));
     if (!log || typeof log !== "object" || Array.isArray(log)) {
       return { version: "1.0", last_run: null, posts: {} };
     }
@@ -3271,8 +3489,8 @@ function loadAuditLog() {
 function saveAuditLog(log, dryRun = false) {
   if (!dryRun) {
     const p = getAuditLogPath();
-    fs15.mkdirSync(path14.dirname(p), { recursive: true });
-    fs15.writeFileSync(p, JSON.stringify(log, null, 2));
+    fs16.mkdirSync(path15.dirname(p), { recursive: true });
+    fs16.writeFileSync(p, JSON.stringify(log, null, 2));
   }
 }
 function isAlreadyDone(log, slug) {
@@ -3525,22 +3743,22 @@ var init_neuronwriter = __esm({
 });
 
 // lib/learning.ts
-import fs16 from "fs";
-import path15 from "path";
+import fs17 from "fs";
+import path16 from "path";
 function getDataDir() {
-  const dir = path15.dirname(loadConfig().auditLogPath);
-  if (!fs16.existsSync(dir)) fs16.mkdirSync(dir, { recursive: true });
+  const dir = path16.dirname(loadConfig().auditLogPath);
+  if (!fs17.existsSync(dir)) fs17.mkdirSync(dir, { recursive: true });
   return dir;
 }
 function getLearningPath() {
-  return path15.join(getDataDir(), "learning.json");
+  return path16.join(getDataDir(), "learning.json");
 }
 function getGscBaselinesPath() {
-  return path15.join(getDataDir(), "gsc-baselines.json");
+  return path16.join(getDataDir(), "gsc-baselines.json");
 }
 function getRunLogDir() {
-  const dir = path15.join(getDataDir(), "run-log");
-  if (!fs16.existsSync(dir)) fs16.mkdirSync(dir, { recursive: true });
+  const dir = path16.join(getDataDir(), "run-log");
+  if (!fs17.existsSync(dir)) fs17.mkdirSync(dir, { recursive: true });
   return dir;
 }
 function loadDB() {
@@ -3553,9 +3771,9 @@ function loadDB() {
     categories: {}
   });
   const p = getLearningPath();
-  if (fs16.existsSync(p)) {
+  if (fs17.existsSync(p)) {
     try {
-      const parsed = JSON.parse(fs16.readFileSync(p, "utf8"));
+      const parsed = JSON.parse(fs17.readFileSync(p, "utf8"));
       return {
         ...fallback(),
         ...parsed && typeof parsed === "object" ? parsed : {},
@@ -3571,20 +3789,20 @@ function loadDB() {
 }
 function saveDB(db) {
   db.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-  fs16.writeFileSync(getLearningPath(), JSON.stringify(db, null, 2));
+  fs17.writeFileSync(getLearningPath(), JSON.stringify(db, null, 2));
 }
 function loadGscBaselines() {
   const p = getGscBaselinesPath();
-  if (fs16.existsSync(p)) {
+  if (fs17.existsSync(p)) {
     try {
-      return JSON.parse(fs16.readFileSync(p, "utf8"));
+      return JSON.parse(fs17.readFileSync(p, "utf8"));
     } catch {
     }
   }
   return {};
 }
 function saveGscBaselines(b) {
-  fs16.writeFileSync(getGscBaselinesPath(), JSON.stringify(b, null, 2));
+  fs17.writeFileSync(getGscBaselinesPath(), JSON.stringify(b, null, 2));
 }
 function recordContentSnapshot(slug, data) {
   const db = loadDB();
@@ -3783,7 +4001,7 @@ function getLearningSummary() {
 function logRun(record) {
   const log = { ...record, timestamp: (/* @__PURE__ */ new Date()).toISOString() };
   const dir = getRunLogDir();
-  fs16.appendFileSync(path15.join(dir, `run-${(/* @__PURE__ */ new Date()).toISOString().split("T")[0]}.jsonl`), JSON.stringify(log) + "\n");
+  fs17.appendFileSync(path16.join(dir, `run-${(/* @__PURE__ */ new Date()).toISOString().split("T")[0]}.jsonl`), JSON.stringify(log) + "\n");
 }
 var init_learning = __esm({
   "lib/learning.ts"() {
@@ -3934,8 +4152,8 @@ __export(generator_exports, {
   generateSlug: () => generateSlug,
   pickNextContentGaps: () => pickNextContentGaps
 });
-import fs17 from "fs";
-import path16 from "path";
+import fs18 from "fs";
+import path17 from "path";
 function normalizeType(type) {
   return type.toLowerCase().replace(/\s+/g, "-");
 }
@@ -3958,28 +4176,28 @@ function keywordForGap(type, destination) {
 }
 function pickNextContentGaps(limit = 1, opts = {}) {
   const gapQueuePath = getGapQueuePath();
-  if (!fs17.existsSync(gapQueuePath)) {
+  if (!fs18.existsSync(gapQueuePath)) {
     console.log(`     \u26A0\uFE0F  No gap queue found at ${gapQueuePath}`);
     return [];
   }
   let queue;
   try {
-    queue = JSON.parse(fs17.readFileSync(gapQueuePath, "utf8"));
+    queue = JSON.parse(fs18.readFileSync(gapQueuePath, "utf8"));
   } catch (e) {
     console.log(`     \u26A0\uFE0F  Failed to parse gap queue: ${e instanceof Error ? e.message : e}`);
     return [];
   }
   const postsDir = getPostsDir();
   const existingSlugs = new Set(
-    fs17.existsSync(postsDir) ? fs17.readdirSync(postsDir).filter((f) => f.endsWith(".mdx") || f.endsWith(".md")).map((f) => f.replace(/\.mdx?$/, "")) : []
+    fs18.existsSync(postsDir) ? fs18.readdirSync(postsDir).filter((f) => f.endsWith(".mdx") || f.endsWith(".md")).map((f) => f.replace(/\.mdx?$/, "")) : []
   );
   const isPublished = (slug) => {
-    const mdxPath = path16.join(postsDir, `${slug}.mdx`);
-    const mdPath = path16.join(postsDir, `${slug}.md`);
-    const p = fs17.existsSync(mdxPath) ? mdxPath : fs17.existsSync(mdPath) ? mdPath : null;
+    const mdxPath = path17.join(postsDir, `${slug}.mdx`);
+    const mdPath = path17.join(postsDir, `${slug}.md`);
+    const p = fs18.existsSync(mdxPath) ? mdxPath : fs18.existsSync(mdPath) ? mdPath : null;
     if (!p) return false;
     try {
-      const { frontmatter } = parseMdx(fs17.readFileSync(p, "utf8"));
+      const { frontmatter } = parseMdx(fs18.readFileSync(p, "utf8"));
       return frontmatter.published !== false;
     } catch {
       return true;
@@ -4032,7 +4250,7 @@ async function generatePost(gap) {
   const typeConfig = contentTypes[gap.type] || contentTypes["article"] || { schema: "Article", instructions: "Write an informative article." };
   const slug = gap.slug || generateSlug(gap.keyword, gap.destination);
   const postsDir = getPostsDir();
-  if (fs17.existsSync(path16.join(postsDir, `${slug}.mdx`))) {
+  if (fs18.existsSync(path17.join(postsDir, `${slug}.mdx`))) {
     console.log(`     \u23ED\uFE0F  "${slug}" already exists, skipping`);
     return null;
   }
@@ -4108,8 +4326,8 @@ description: "A practical guide to ${gap.keyword.toLowerCase()} in ${gap.destina
 
 ${content}`;
   }
-  const filePath = path16.join(postsDir, `${slug}.mdx`);
-  fs17.writeFileSync(filePath, content, "utf8");
+  const filePath = path17.join(postsDir, `${slug}.mdx`);
+  fs18.writeFileSync(filePath, content, "utf8");
   console.log(`     \u2705 Generated: ${slug}.mdx`);
   return { slug, filePath, content, frontmatter: {} };
 }
@@ -4165,8 +4383,8 @@ var init_generator = __esm({
 });
 
 // lib/publisher.ts
-import fs18 from "fs";
-import path17 from "path";
+import fs19 from "fs";
+import path18 from "path";
 import { execFileSync } from "child_process";
 function scorePriority2(slug, majorCities, cfg) {
   const s = slug.toLowerCase();
@@ -4195,11 +4413,11 @@ function scorePriority2(slug, majorCities, cfg) {
 function scanCandidates(options) {
   const cfg = loadConfig();
   const postsDir = getPostsDir();
-  const files = fs18.readdirSync(postsDir).filter((f) => f.endsWith(".mdx"));
+  const files = fs19.readdirSync(postsDir).filter((f) => f.endsWith(".mdx"));
   const majorCities = cfg.publishing?.majorCities || [];
   let candidates = [];
   for (const file of files) {
-    const raw = fs18.readFileSync(path17.join(postsDir, file), "utf8");
+    const raw = fs19.readFileSync(path18.join(postsDir, file), "utf8");
     const { frontmatter } = parseMdx(raw);
     if (frontmatter.published === true) continue;
     const slug = file.replace(".mdx", "");
@@ -4217,7 +4435,7 @@ function scanCandidates(options) {
     const priority = scorePriority2(slug, majorCities, cfg);
     candidates.push({
       slug,
-      filePath: path17.join(postsDir, file),
+      filePath: path18.join(postsDir, file),
       title: frontmatter.title || slug,
       priority
     });
@@ -4234,7 +4452,7 @@ function publishBatch(candidates, dryRun = false) {
   const publishedCandidates = [];
   for (const c of candidates) {
     try {
-      const raw = fs18.readFileSync(c.filePath, "utf8");
+      const raw = fs19.readFileSync(c.filePath, "utf8");
       const { frontmatter, content } = parseMdx(raw);
       if (frontmatter.published === true) {
         console.log(`     \u23ED\uFE0F  "${c.slug}" already published`);
@@ -4245,7 +4463,7 @@ function publishBatch(candidates, dryRun = false) {
       if (!frontmatter.date) frontmatter.date = today;
       const newRaw = buildFrontmatterBlock(frontmatter) + content;
       if (!dryRun) {
-        fs18.writeFileSync(c.filePath, newRaw, "utf8");
+        fs19.writeFileSync(c.filePath, newRaw, "utf8");
         console.log(`     \u2705 Published: ${c.slug}`);
       } else {
         console.log(`     [DRY RUN] Would publish: ${c.slug}`);
@@ -4325,7 +4543,7 @@ var init_publisher = __esm({
 });
 
 // lib/validator.ts
-import fs19 from "fs";
+import fs20 from "fs";
 function validateConfig(cfg) {
   const checks = [];
   const requiredStrings = ["siteName", "siteUrl", "author", "authorLocation", "postsDir"];
@@ -4351,7 +4569,7 @@ function validateConfig(cfg) {
     ["gscQueriesCsv", cfg.gscQueriesCsv]
   ];
   for (const [name, p] of dirPaths) {
-    if (fs19.existsSync(p)) {
+    if (fs20.existsSync(p)) {
       checks.push({ field: name, status: "ok", message: `Found: ${p}` });
     } else {
       checks.push({ field: name, status: "warn", message: `Not found: ${p} (may be intentional)` });
@@ -4444,8 +4662,8 @@ __export(structured_output_exports, {
   validateShape: () => validateShape,
   writeDataSidecar: () => writeDataSidecar
 });
-import fs20 from "node:fs";
-import path18 from "node:path";
+import fs21 from "node:fs";
+import path19 from "node:path";
 function extractDataBlock(text) {
   const dataBlockMatch = text.match(/```data\n([\s\S]*?)```/);
   if (!dataBlockMatch) {
@@ -4485,10 +4703,10 @@ function isTechnicalData(data) {
   return typeof data === "object" && data !== null && data.kind === "technical-audit" && typeof data.scores === "object";
 }
 function writeDataSidecar(outputPath, data) {
-  const dir = path18.dirname(outputPath);
-  const base = path18.basename(outputPath, path18.extname(outputPath));
-  const sidecarPath = path18.join(dir, `${base}.data.json`);
-  fs20.writeFileSync(sidecarPath, JSON.stringify(data, null, 2));
+  const dir = path19.dirname(outputPath);
+  const base = path19.basename(outputPath, path19.extname(outputPath));
+  const sidecarPath = path19.join(dir, `${base}.data.json`);
+  fs21.writeFileSync(sidecarPath, JSON.stringify(data, null, 2));
   return sidecarPath;
 }
 var init_structured_output = __esm({
@@ -4499,8 +4717,8 @@ var init_structured_output = __esm({
 
 // lib/python/python-manager.ts
 import { spawnSync, execFile } from "child_process";
-import path19 from "path";
-import fs21 from "fs";
+import path20 from "path";
+import fs22 from "fs";
 import { promisify } from "util";
 var execFilePromise, PythonManager;
 var init_python_manager = __esm({
@@ -4529,9 +4747,9 @@ var init_python_manager = __esm({
       static getPythonPath() {
         if (_PythonManager.virtualEnvPath) {
           if (process.platform === "win32") {
-            return path19.join(_PythonManager.virtualEnvPath, "Scripts", "python.exe");
+            return path20.join(_PythonManager.virtualEnvPath, "Scripts", "python.exe");
           } else {
-            return path19.join(_PythonManager.virtualEnvPath, "bin", "python");
+            return path20.join(_PythonManager.virtualEnvPath, "bin", "python");
           }
         }
         return _PythonManager.pythonPath;
@@ -4571,12 +4789,12 @@ var init_python_manager = __esm({
        */
       static resolveScriptPath(scriptName, workingDir) {
         const candidates = [
-          path19.resolve(workingDir, "python", `${scriptName}.py`),
-          path19.resolve(workingDir, "scripts", `${scriptName}.py`),
-          path19.resolve(workingDir, ".seoflow", "scripts", `${scriptName}.py`)
+          path20.resolve(workingDir, "python", `${scriptName}.py`),
+          path20.resolve(workingDir, "scripts", `${scriptName}.py`),
+          path20.resolve(workingDir, ".seoflow", "scripts", `${scriptName}.py`)
         ];
         for (const cp of candidates) {
-          if (fs21.existsSync(cp)) return cp;
+          if (fs22.existsSync(cp)) return cp;
         }
         return candidates[0];
       }
@@ -4589,7 +4807,7 @@ var init_python_manager = __esm({
       static run(options) {
         const { scriptName, args = [], timeout = 6e4, workingDir = process.cwd() } = options;
         const scriptPath = this.resolveScriptPath(scriptName, workingDir);
-        if (!scriptPath || !fs21.existsSync(scriptPath)) {
+        if (!scriptPath || !fs22.existsSync(scriptPath)) {
           return {
             stdout: "",
             stderr: `Script not found: ${scriptPath}`,
@@ -4635,7 +4853,7 @@ var init_python_manager = __esm({
       static async runAsync(options) {
         const { scriptName, args = [], timeout = 6e4, workingDir = process.cwd() } = options;
         const scriptPath = this.resolveScriptPath(scriptName, workingDir);
-        if (!scriptPath || !fs21.existsSync(scriptPath)) {
+        if (!scriptPath || !fs22.existsSync(scriptPath)) {
           return {
             stdout: "",
             stderr: `Script not found: ${scriptPath}`,
@@ -4698,7 +4916,7 @@ var init_python_manager = __esm({
        * Install dependencies from requirements.txt
        */
       static installDependencies(requirementsPath = "python/requirements.txt") {
-        if (!fs21.existsSync(requirementsPath)) {
+        if (!fs22.existsSync(requirementsPath)) {
           return {
             stdout: "",
             stderr: `Requirements file not found: ${requirementsPath}`,
@@ -4713,10 +4931,10 @@ var init_python_manager = __esm({
        */
       static checkDependencies() {
         const requirementsPath = "python/requirements.txt";
-        if (!fs21.existsSync(requirementsPath)) {
+        if (!fs22.existsSync(requirementsPath)) {
           return { missing: ["requirements.txt file not found"], installed: [] };
         }
-        const requirements = fs21.readFileSync(requirementsPath, "utf8").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => line.split(/[<>=]/)[0].trim());
+        const requirements = fs22.readFileSync(requirementsPath, "utf8").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => line.split(/[<>=]/)[0].trim());
         const missing = [];
         const installed = [];
         requirements.forEach((packageName) => {
@@ -4739,7 +4957,7 @@ __export(backlinks_exports, {
   BacklinkAnalyzer: () => BacklinkAnalyzer
 });
 import { spawnSync as spawnSync2 } from "child_process";
-import path20 from "path";
+import path21 from "path";
 var BacklinkAnalyzer;
 var init_backlinks = __esm({
   "lib/backlinks/backlinks.ts"() {
@@ -4856,7 +5074,7 @@ var init_backlinks = __esm({
        * linking page URLs to check.
        */
       static async verify(target, sources) {
-        const scriptPath = path20.join(process.cwd(), "python", "verify_backlinks.py");
+        const scriptPath = path21.join(process.cwd(), "python", "verify_backlinks.py");
         const linksJson = JSON.stringify(sources.map((url) => ({ source_url: url })));
         try {
           const result = spawnSync2(PythonManager.getPythonPath(), [
@@ -4916,37 +5134,37 @@ var init_backlinks = __esm({
 });
 
 // lib/brain/vault-fs.ts
-import fs22 from "fs";
-import path21 from "path";
+import fs23 from "fs";
+import path22 from "path";
 function vaultDir(clientSlug, rootDir) {
   const base = rootDir || process.cwd();
-  return path21.join(base, BRAIN_ROOT, "brain", clientSlug);
+  return path22.join(base, BRAIN_ROOT, "brain", clientSlug);
 }
 function wikiDir(clientSlug, rootDir) {
-  return path21.join(vaultDir(clientSlug, rootDir), "wiki");
+  return path22.join(vaultDir(clientSlug, rootDir), "wiki");
 }
 function ensureVault(clientSlug, rootDir) {
   const wd = wikiDir(clientSlug, rootDir);
   const dirs = [
     wd,
-    path21.join(wd, "audits"),
-    path21.join(wd, "findings"),
-    path21.join(wd, "decisions"),
-    path21.join(wd, "keywords"),
-    path21.join(wd, "pages"),
-    path21.join(wd, "entities"),
-    path21.join(wd, "competitors"),
-    path21.join(wd, "research"),
-    path21.join(wd, "flows"),
-    path21.join(wd, "concepts"),
-    path21.join(wd, "deliverables"),
-    path21.join(wd, "questions"),
-    path21.join(wd, "sources"),
-    path21.join(vaultDir(clientSlug, rootDir), "attachments"),
-    path21.join(vaultDir(clientSlug, rootDir), "templates")
+    path22.join(wd, "audits"),
+    path22.join(wd, "findings"),
+    path22.join(wd, "decisions"),
+    path22.join(wd, "keywords"),
+    path22.join(wd, "pages"),
+    path22.join(wd, "entities"),
+    path22.join(wd, "competitors"),
+    path22.join(wd, "research"),
+    path22.join(wd, "flows"),
+    path22.join(wd, "concepts"),
+    path22.join(wd, "deliverables"),
+    path22.join(wd, "questions"),
+    path22.join(wd, "sources"),
+    path22.join(vaultDir(clientSlug, rootDir), "attachments"),
+    path22.join(vaultDir(clientSlug, rootDir), "templates")
   ];
   for (const d of dirs) {
-    if (!fs22.existsSync(d)) fs22.mkdirSync(d, { recursive: true });
+    if (!fs23.existsSync(d)) fs23.mkdirSync(d, { recursive: true });
   }
   return wd;
 }
@@ -4981,15 +5199,15 @@ function quoteYaml(val) {
 function writeVaultNote(clientSlug, typeDir, slug, frontmatter, body, rootDir) {
   const wd = wikiDir(clientSlug, rootDir);
   ensureVault(clientSlug, rootDir);
-  const dir = path21.join(wd, typeDir);
-  if (!fs22.existsSync(dir)) fs22.mkdirSync(dir, { recursive: true });
-  const filePath = path21.join(dir, `${slug}.md`);
+  const dir = path22.join(wd, typeDir);
+  if (!fs23.existsSync(dir)) fs23.mkdirSync(dir, { recursive: true });
+  const filePath = path22.join(dir, `${slug}.md`);
   const fmStr = buildFrontmatter(frontmatter);
   const content = `${fmStr}
 
 ${body.trim()}
 `;
-  fs22.writeFileSync(filePath, content, "utf8");
+  fs23.writeFileSync(filePath, content, "utf8");
   return filePath;
 }
 var BRAIN_ROOT;
@@ -5001,16 +5219,16 @@ var init_vault_fs = __esm({
 });
 
 // lib/brain/evidence-ledger.ts
-import fs23 from "fs";
-import path22 from "path";
+import fs24 from "fs";
+import path23 from "path";
 function ledgerPath(clientSlug, rootDir) {
-  return path22.join(vaultDir(clientSlug, rootDir), LEDGER_FILE);
+  return path23.join(vaultDir(clientSlug, rootDir), LEDGER_FILE);
 }
 function loadLedger(clientSlug, rootDir) {
   const lp = ledgerPath(clientSlug, rootDir);
-  if (fs23.existsSync(lp)) {
+  if (fs24.existsSync(lp)) {
     try {
-      return JSON.parse(fs23.readFileSync(lp, "utf8"));
+      return JSON.parse(fs24.readFileSync(lp, "utf8"));
     } catch {
     }
   }
@@ -5019,10 +5237,10 @@ function loadLedger(clientSlug, rootDir) {
 function saveLedger(ledger, rootDir) {
   const slug = ledger.clientSlug || "default";
   const lp = ledgerPath(slug, rootDir);
-  const vd = path22.dirname(lp);
-  if (!fs23.existsSync(vd)) fs23.mkdirSync(vd, { recursive: true });
+  const vd = path23.dirname(lp);
+  if (!fs24.existsSync(vd)) fs24.mkdirSync(vd, { recursive: true });
   ledger.updated = (/* @__PURE__ */ new Date()).toISOString();
-  fs23.writeFileSync(lp, JSON.stringify(ledger, null, 2), "utf8");
+  fs24.writeFileSync(lp, JSON.stringify(ledger, null, 2), "utf8");
 }
 function recordClaim(clientSlug, claim, source, confidence = "medium", rootDir) {
   const ledger = loadLedger(clientSlug, rootDir);
@@ -5058,8 +5276,8 @@ __export(brain_manager_exports, {
   suggestNextActions: () => suggestNextActions,
   vaultSummary: () => vaultSummary
 });
-import fs24 from "node:fs";
-import path23 from "node:path";
+import fs25 from "node:fs";
+import path24 from "node:path";
 function getSlug() {
   try {
     return getClientSlug();
@@ -5186,24 +5404,24 @@ ${source ? `**Source:** ${source}
   return writeVaultNote(getSlug(), folder, `${dateStr2}-${slug}`, fm, body);
 }
 function vaultSummary() {
-  const baseDir = path23.join(process.cwd(), ".seoflow", "brain", getSlug());
-  if (!fs24.existsSync(baseDir)) return "No vault data yet. Run an audit first.";
+  const baseDir = path24.join(process.cwd(), ".seoflow", "brain", getSlug());
+  if (!fs25.existsSync(baseDir)) return "No vault data yet. Run an audit first.";
   const lines = ["## Vault Summary"];
   const types = ["audits", "findings", "decisions", "deliverables", "entities", "research", "competitors", "keywords"];
   for (const type of types) {
-    const dir = path23.join(baseDir, "wiki", type);
-    if (fs24.existsSync(dir)) {
-      const files = fs24.readdirSync(dir).filter((f) => f.endsWith(".md"));
+    const dir = path24.join(baseDir, "wiki", type);
+    if (fs25.existsSync(dir)) {
+      const files = fs25.readdirSync(dir).filter((f) => f.endsWith(".md"));
       lines.push(`- ${type}: ${files.length} notes`);
     }
   }
-  const auditsDir = path23.join(baseDir, "wiki", "audits");
-  if (fs24.existsSync(auditsDir)) {
-    const files = fs24.readdirSync(auditsDir).filter((f) => f.endsWith(".md")).sort().reverse().slice(0, 5);
+  const auditsDir = path24.join(baseDir, "wiki", "audits");
+  if (fs25.existsSync(auditsDir)) {
+    const files = fs25.readdirSync(auditsDir).filter((f) => f.endsWith(".md")).sort().reverse().slice(0, 5);
     if (files.length > 0) {
       lines.push("\n**Latest audits:**");
       for (const f of files) {
-        const raw = fs24.readFileSync(path23.join(auditsDir, f), "utf-8");
+        const raw = fs25.readFileSync(path24.join(auditsDir, f), "utf-8");
         const titleMatch = raw.match(/title: (.+)/);
         lines.push(`- ${titleMatch?.[1] || f.replace(".md", "")}`);
       }
@@ -5221,10 +5439,10 @@ function vaultSummary() {
 }
 function suggestNextActions() {
   const actions = [];
-  const baseDir = path23.join(process.cwd(), ".seoflow", "brain", getSlug(), "wiki", "findings");
-  if (fs24.existsSync(baseDir)) {
-    const highSeverity = fs24.readdirSync(baseDir).filter((f) => {
-      const content = fs24.readFileSync(path23.join(baseDir, f), "utf-8");
+  const baseDir = path24.join(process.cwd(), ".seoflow", "brain", getSlug(), "wiki", "findings");
+  if (fs25.existsSync(baseDir)) {
+    const highSeverity = fs25.readdirSync(baseDir).filter((f) => {
+      const content = fs25.readFileSync(path24.join(baseDir, f), "utf-8");
       return content.includes("**Severity:** high");
     });
     if (highSeverity.length > 0) {
@@ -5279,17 +5497,17 @@ __export(url_auditor_exports, {
   isUrl: () => isUrl
 });
 import { spawnSync as spawnSync3 } from "node:child_process";
-import path24 from "node:path";
-import fs25 from "node:fs";
+import path25 from "node:path";
+import fs26 from "node:fs";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function resolvePythonScript(scriptName) {
-  const here = path24.dirname(fileURLToPath2(import.meta.url));
+  const here = path25.dirname(fileURLToPath2(import.meta.url));
   const candidates = [
-    path24.join(process.cwd(), "python", scriptName),
-    path24.resolve(here, "..", "python", scriptName),
-    path24.resolve(here, "..", "..", "python", scriptName)
+    path25.join(process.cwd(), "python", scriptName),
+    path25.resolve(here, "..", "python", scriptName),
+    path25.resolve(here, "..", "..", "python", scriptName)
   ];
-  return candidates.find((c) => fs25.existsSync(c)) || candidates[0];
+  return candidates.find((c) => fs26.existsSync(c)) || candidates[0];
 }
 function isUrl(s) {
   return /^https?:\/\//i.test(s);
@@ -5384,7 +5602,7 @@ async function nodeFetchSignals(url) {
 }
 async function fetchPageSignals(url) {
   const fetchPath = resolvePythonScript("fetch_page.py");
-  if (fs25.existsSync(fetchPath)) {
+  if (fs26.existsSync(fetchPath)) {
     try {
       const raw = runPy(fetchPath, [url], 2e4);
       if (!raw) throw new Error("fetch_page.py returned no output");
@@ -5411,7 +5629,7 @@ async function fetchPageSignals(url) {
     }
   }
   const renderPath = resolvePythonScript("render_page.py");
-  if (fs25.existsSync(renderPath)) {
+  if (fs26.existsSync(renderPath)) {
     try {
       const raw = runPy(renderPath, [url, "--json"], 25e3);
       if (!raw) throw new Error("render_page.py returned no output");
@@ -5484,7 +5702,7 @@ function basicFetchSignals(url) {
 function runPSI(url) {
   try {
     const scriptPath = resolvePythonScript("pagespeed_check.py");
-    if (!fs25.existsSync(scriptPath)) return null;
+    if (!fs26.existsSync(scriptPath)) return null;
     const apiKey = process.env.PAGESPEED_API_KEY || process.env.GOOGLE_API_KEY;
     const args = [url, "--psi-only", "--strategy", "mobile"];
     if (apiKey) args.push("--api-key", apiKey);
@@ -5511,7 +5729,7 @@ function runPSI(url) {
 function checkGscIndexation(url) {
   try {
     const scriptPath = resolvePythonScript("gsc_inspect.py");
-    if (!fs25.existsSync(scriptPath)) return null;
+    if (!fs26.existsSync(scriptPath)) return null;
     const siteUrl = process.env.GSC_SITE_URL;
     const args = [url];
     if (siteUrl) args.push("--site-url", siteUrl);
@@ -5528,7 +5746,7 @@ function checkGscIndexation(url) {
 function autoGenerateSchema(url, signals) {
   try {
     const scriptPath = resolvePythonScript("schema_generate.py");
-    if (!fs25.existsSync(scriptPath)) return null;
+    if (!fs26.existsSync(scriptPath)) return null;
     const raw = runPy(scriptPath, [url], 3e4);
     if (!raw) return null;
     const jsonMatch = raw.match(/\{[\s\S]*"@type"[\s\S]*\}/);
@@ -6149,15 +6367,15 @@ async function generateClusterPlan(seedKeyword) {
   return plan;
 }
 function saveClusterPlan(plan, dir) {
-  const fs37 = __require("fs");
-  const path38 = __require("path");
-  if (!fs37.existsSync(dir)) {
-    fs37.mkdirSync(dir, { recursive: true });
+  const fs38 = __require("fs");
+  const path39 = __require("path");
+  if (!fs38.existsSync(dir)) {
+    fs38.mkdirSync(dir, { recursive: true });
   }
-  const jsonPath = path38.join(dir, "cluster-plan.json");
-  fs37.writeFileSync(jsonPath, JSON.stringify(plan, null, 2));
-  const mdPath = path38.join(dir, "cluster-plan.md");
-  fs37.writeFileSync(mdPath, clusterPlanToMarkdown(plan));
+  const jsonPath = path39.join(dir, "cluster-plan.json");
+  fs38.writeFileSync(jsonPath, JSON.stringify(plan, null, 2));
+  const mdPath = path39.join(dir, "cluster-plan.md");
+  fs38.writeFileSync(mdPath, clusterPlanToMarkdown(plan));
   console.log(`\u2705 Cluster plan saved to ${dir}`);
 }
 function clusterPlanToMarkdown(plan) {
@@ -6438,16 +6656,16 @@ async function generateContentBrief(keyword) {
   return brief;
 }
 function saveContentBrief(brief, dir = "content-briefs") {
-  const fs37 = __require("fs");
-  const path38 = __require("path");
-  if (!fs37.existsSync(dir)) {
-    fs37.mkdirSync(dir, { recursive: true });
+  const fs38 = __require("fs");
+  const path39 = __require("path");
+  if (!fs38.existsSync(dir)) {
+    fs38.mkdirSync(dir, { recursive: true });
   }
   const slug = brief.primaryKeyword.toLowerCase().replace(/\s+/g, "-");
-  const mdPath = path38.join(dir, `${slug}-brief.md`);
-  fs37.writeFileSync(mdPath, contentBriefToMarkdown(brief));
-  const jsonPath = path38.join(dir, `${slug}-brief.json`);
-  fs37.writeFileSync(jsonPath, JSON.stringify(brief, null, 2));
+  const mdPath = path39.join(dir, `${slug}-brief.md`);
+  fs38.writeFileSync(mdPath, contentBriefToMarkdown(brief));
+  const jsonPath = path39.join(dir, `${slug}-brief.json`);
+  fs38.writeFileSync(jsonPath, JSON.stringify(brief, null, 2));
   console.log(`\u2705 Content brief saved to ${dir}`);
 }
 function contentBriefToMarkdown(brief) {
@@ -6556,7 +6774,7 @@ var init_types2 = __esm({
 });
 
 // lib/citations/config.ts
-import path25 from "node:path";
+import path26 from "node:path";
 function estimateCostUsd(modelId, promptTokens, completionTokens) {
   const p = MODEL_PRICES.find((e) => modelId.includes(e.match)) ?? FALLBACK_PRICE;
   return promptTokens / 1e6 * p.prompt + completionTokens / 1e6 * p.completion;
@@ -6588,11 +6806,11 @@ function resolveCitationsConfig(cfg) {
   };
 }
 function getCitationsPaths() {
-  const dataDir = path25.dirname(getAuditLogPath());
-  const historyPath = loadConfig().citations?.historyPath ? path25.resolve(loadConfig().citations.historyPath) : path25.join(dataDir, "citations-history.json");
+  const dataDir = path26.dirname(getAuditLogPath());
+  const historyPath = loadConfig().citations?.historyPath ? path26.resolve(loadConfig().citations.historyPath) : path26.join(dataDir, "citations-history.json");
   return {
     historyPath,
-    sovPath: path25.join(dataDir, "citations-sov.json")
+    sovPath: path26.join(dataDir, "citations-sov.json")
   };
 }
 function routeForBrand(brand, resolved) {
@@ -6854,12 +7072,12 @@ var init_detect = __esm({
 });
 
 // lib/citations/store.ts
-import fs26 from "node:fs";
-import path26 from "node:path";
+import fs27 from "node:fs";
+import path27 from "node:path";
 function readJson(p) {
-  if (!fs26.existsSync(p)) return null;
+  if (!fs27.existsSync(p)) return null;
   try {
-    const raw = JSON.parse(fs26.readFileSync(p, "utf8"));
+    const raw = JSON.parse(fs27.readFileSync(p, "utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     return raw;
   } catch {
@@ -6867,8 +7085,8 @@ function readJson(p) {
   }
 }
 function writeJson(p, data) {
-  fs26.mkdirSync(path26.dirname(p), { recursive: true });
-  fs26.writeFileSync(p, JSON.stringify(data, null, 2));
+  fs27.mkdirSync(path27.dirname(p), { recursive: true });
+  fs27.writeFileSync(p, JSON.stringify(data, null, 2));
 }
 function isHistoryShape(v) {
   if (!v || typeof v !== "object") return false;
@@ -7238,7 +7456,7 @@ async function runCitationsProbes(opts = {}) {
         maxAnswerTokens: resolved.maxAnswerTokens,
         siteUrl,
         siteName,
-        timeoutMs: DEFAULT_TIMEOUT_MS
+        timeoutMs: DEFAULT_TIMEOUT_MS2
       });
       const detected = detectMentions(raw.text, job.prompt, { siteUrl, siteName, author: cfg.author }, detection);
       const probeCost = estimateCostUsd(job.route.modelId, raw.promptTokens, raw.completionTokens);
@@ -7282,7 +7500,7 @@ async function runCitationsProbes(opts = {}) {
     probes
   };
 }
-var OPENROUTER_URL, GEMINI_DIRECT_URL, DEFAULT_TIMEOUT_MS, RETRY_DELAY_MS, probeCounter;
+var OPENROUTER_URL, GEMINI_DIRECT_URL, DEFAULT_TIMEOUT_MS2, RETRY_DELAY_MS, probeCounter;
 var init_probe = __esm({
   "lib/citations/probe.ts"() {
     "use strict";
@@ -7293,7 +7511,7 @@ var init_probe = __esm({
     init_detect();
     OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
     GEMINI_DIRECT_URL = (model, key) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-    DEFAULT_TIMEOUT_MS = 6e4;
+    DEFAULT_TIMEOUT_MS2 = 6e4;
     RETRY_DELAY_MS = 5e3;
     probeCounter = 0;
   }
@@ -7355,23 +7573,23 @@ __export(bluf_exports, {
   resolvePostFile: () => resolvePostFile,
   saveBluf: () => saveBluf
 });
-import fs27 from "fs";
-import path27 from "path";
+import fs28 from "fs";
+import path28 from "path";
 function hasAiKey() {
   return !!process.env.GEMINI_API_KEY || !!process.env.OPENROUTER_API_KEY;
 }
 function resolvePostFile(slug) {
   const postsDir = getPostsDir();
-  const mdxPath = path27.join(postsDir, `${slug}.mdx`);
-  if (fs27.existsSync(mdxPath)) return mdxPath;
-  const mdPath = path27.join(postsDir, `${slug}.md`);
-  if (fs27.existsSync(mdPath)) return mdPath;
+  const mdxPath = path28.join(postsDir, `${slug}.mdx`);
+  if (fs28.existsSync(mdxPath)) return mdxPath;
+  const mdPath = path28.join(postsDir, `${slug}.md`);
+  if (fs28.existsSync(mdPath)) return mdPath;
   return null;
 }
 function loadPostForBluf(slug) {
   const filePath = resolvePostFile(slug);
   if (!filePath) return null;
-  const raw = fs27.readFileSync(filePath, "utf8");
+  const raw = fs28.readFileSync(filePath, "utf8");
   const { frontmatter, content } = parseMdx(raw);
   return { filePath, frontmatter, content };
 }
@@ -7543,11 +7761,11 @@ ${q.answer}
   return md;
 }
 function saveBluf(result, dir = ".seoflow/bluf") {
-  fs27.mkdirSync(dir, { recursive: true });
-  const mdPath = path27.join(dir, `${result.slug}.md`);
-  const jsonPath = path27.join(dir, `${result.slug}.json`);
-  fs27.writeFileSync(mdPath, blufToMarkdown(result), "utf8");
-  fs27.writeFileSync(jsonPath, JSON.stringify(result, null, 2), "utf8");
+  fs28.mkdirSync(dir, { recursive: true });
+  const mdPath = path28.join(dir, `${result.slug}.md`);
+  const jsonPath = path28.join(dir, `${result.slug}.json`);
+  fs28.writeFileSync(mdPath, blufToMarkdown(result), "utf8");
+  fs28.writeFileSync(jsonPath, JSON.stringify(result, null, 2), "utf8");
   return { mdPath, jsonPath };
 }
 var init_bluf = __esm({
@@ -7567,39 +7785,39 @@ __export(extensions_exports, {
   getSupportedExtensions: () => getSupportedExtensions,
   installExtension: () => installExtension
 });
-import fs28 from "fs";
-import path28 from "path";
+import fs29 from "fs";
+import path29 from "path";
 import { fileURLToPath as fileURLToPath3 } from "url";
 function resolveRootDir(rootDir) {
   const base = rootDir || process.cwd();
-  return path28.resolve(base);
+  return path29.resolve(base);
 }
 function getStateFilePath(rootDir) {
   const resolvedRootDir = resolveRootDir(rootDir);
-  return path28.join(resolvedRootDir, ".seoflow", "extensions.json");
+  return path29.join(resolvedRootDir, ".seoflow", "extensions.json");
 }
 function findExtensionBundleRoot(extensionId, rootDir) {
   const candidates = [
-    path28.resolve(resolveRootDir(rootDir), "extensions", extensionId),
-    path28.resolve(path28.dirname(fileURLToPath3(import.meta.url)), "..", "extensions", extensionId),
-    path28.resolve(path28.dirname(fileURLToPath3(import.meta.url)), "..", "..", "extensions", extensionId)
+    path29.resolve(resolveRootDir(rootDir), "extensions", extensionId),
+    path29.resolve(path29.dirname(fileURLToPath3(import.meta.url)), "..", "extensions", extensionId),
+    path29.resolve(path29.dirname(fileURLToPath3(import.meta.url)), "..", "..", "extensions", extensionId)
   ];
-  return candidates.find((candidate) => fs28.existsSync(candidate)) || null;
+  return candidates.find((candidate) => fs29.existsSync(candidate)) || null;
 }
 function provisionExtensionBundle(extensionId, rootDir) {
   const resolvedRootDir = resolveRootDir(rootDir);
   const sourceDir = findExtensionBundleRoot(extensionId, resolvedRootDir);
   if (!sourceDir) return;
-  const destinationDir = path28.join(resolvedRootDir, ".seoflow", "extensions", extensionId);
-  fs28.mkdirSync(path28.dirname(destinationDir), { recursive: true });
-  fs28.rmSync(destinationDir, { recursive: true, force: true });
-  fs28.cpSync(sourceDir, destinationDir, { recursive: true });
+  const destinationDir = path29.join(resolvedRootDir, ".seoflow", "extensions", extensionId);
+  fs29.mkdirSync(path29.dirname(destinationDir), { recursive: true });
+  fs29.rmSync(destinationDir, { recursive: true, force: true });
+  fs29.cpSync(sourceDir, destinationDir, { recursive: true });
 }
 function readState(rootDir) {
   const statePath = getStateFilePath(rootDir);
-  if (!fs28.existsSync(statePath)) return {};
+  if (!fs29.existsSync(statePath)) return {};
   try {
-    const parsed = JSON.parse(fs28.readFileSync(statePath, "utf8"));
+    const parsed = JSON.parse(fs29.readFileSync(statePath, "utf8"));
     return parsed;
   } catch {
     return {};
@@ -7607,8 +7825,8 @@ function readState(rootDir) {
 }
 function writeState(rootDir, state) {
   const statePath = getStateFilePath(rootDir);
-  fs28.mkdirSync(path28.dirname(statePath), { recursive: true });
-  fs28.writeFileSync(statePath, JSON.stringify(state, null, 2));
+  fs29.mkdirSync(path29.dirname(statePath), { recursive: true });
+  fs29.writeFileSync(statePath, JSON.stringify(state, null, 2));
 }
 function getSupportedExtensions() {
   return SUPPORTED_EXTENSIONS.map((ext) => ({ ...ext }));
@@ -7777,11 +7995,11 @@ __export(orchestrator_exports, {
   registerStepRunner: () => registerStepRunner,
   runPipeline: () => runPipeline
 });
-import fs29 from "node:fs";
-import path29 from "node:path";
+import fs30 from "node:fs";
+import path30 from "node:path";
 function loadState() {
   const p = STATE_PATH();
-  if (!fs29.existsSync(p)) {
+  if (!fs30.existsSync(p)) {
     return {
       version: 1,
       lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
@@ -7791,7 +8009,7 @@ function loadState() {
     };
   }
   try {
-    return JSON.parse(fs29.readFileSync(p, "utf-8"));
+    return JSON.parse(fs30.readFileSync(p, "utf-8"));
   } catch {
     return {
       version: 1,
@@ -7804,10 +8022,10 @@ function loadState() {
 }
 function saveState(state) {
   const p = STATE_PATH();
-  const dir = path29.dirname(p);
-  if (!fs29.existsSync(dir)) fs29.mkdirSync(dir, { recursive: true });
+  const dir = path30.dirname(p);
+  if (!fs30.existsSync(dir)) fs30.mkdirSync(dir, { recursive: true });
   state.lastUpdated = (/* @__PURE__ */ new Date()).toISOString();
-  fs29.writeFileSync(p, JSON.stringify(state, null, 2));
+  fs30.writeFileSync(p, JSON.stringify(state, null, 2));
 }
 function createAssignment(slug, step) {
   return {
@@ -7958,9 +8176,9 @@ async function runPipeline(slugs, dryRun = false) {
           totalChanges += changeCount;
           appendLog({ type: "change", summary: `${step.name}: ${changeCount} changes on ${slug}`, slug, step: step.id, changeCount });
           if (result.data) {
-            const sidecarPath = path29.join(process.cwd(), ".seoflow", "data", `${slug}-${step.id}.data.json`);
-            fs29.mkdirSync(path29.dirname(sidecarPath), { recursive: true });
-            fs29.writeFileSync(sidecarPath, JSON.stringify(result.data, null, 2));
+            const sidecarPath = path30.join(process.cwd(), ".seoflow", "data", `${slug}-${step.id}.data.json`);
+            fs30.mkdirSync(path30.dirname(sidecarPath), { recursive: true });
+            fs30.writeFileSync(sidecarPath, JSON.stringify(result.data, null, 2));
           }
         } else {
           updateAssignment(state, assignment.id, {
@@ -8051,7 +8269,7 @@ var init_orchestrator = __esm({
     init_brain();
     init_degradation();
     init_types3();
-    STATE_PATH = () => path29.join(process.cwd(), ".seoflow", "data", "pipeline-state.json");
+    STATE_PATH = () => path30.join(process.cwd(), ".seoflow", "data", "pipeline-state.json");
     stepRunners = /* @__PURE__ */ new Map();
     customAgentStepRunner = null;
   }
@@ -8228,29 +8446,29 @@ var init_imagekit_client = __esm({
 });
 
 // lib/ubersuggest-client.ts
-import fs30 from "fs";
-import path30 from "path";
+import fs31 from "fs";
+import path31 from "path";
 function cachePath() {
   return loadConfig().keywordCachePath;
 }
 function loadCache() {
   try {
     const p = cachePath();
-    if (fs30.existsSync(p)) {
-      return JSON.parse(fs30.readFileSync(p, "utf8"));
+    if (fs31.existsSync(p)) {
+      return JSON.parse(fs31.readFileSync(p, "utf8"));
     }
   } catch {
   }
   return [];
 }
 function saveCache(cache) {
-  fs30.writeFileSync(cachePath(), JSON.stringify(cache, null, 2));
+  fs31.writeFileSync(cachePath(), JSON.stringify(cache, null, 2));
 }
 function findRoot3() {
   let dir = process.cwd();
   for (let i = 0; i < 10; i++) {
-    if (fs30.existsSync(path30.join(dir, "seoflow.config.json"))) return dir;
-    const p = path30.dirname(dir);
+    if (fs31.existsSync(path31.join(dir, "seoflow.config.json"))) return dir;
+    const p = path31.dirname(dir);
     if (p === dir) break;
     dir = p;
   }
@@ -9240,7 +9458,7 @@ var init_schema = __esm({
 
 // lib/technical/psi.ts
 import { spawnSync as spawnSync4 } from "child_process";
-import path31 from "path";
+import path32 from "path";
 function getPSIInstance(apiKey) {
   if (!psiInstance) {
     psiInstance = new PageSpeedInsights(apiKey);
@@ -9249,7 +9467,7 @@ function getPSIInstance(apiKey) {
 }
 function validateUrl(url) {
   try {
-    const scriptPath = path31.join(process.cwd(), "python", "url_safety.py");
+    const scriptPath = path32.join(process.cwd(), "python", "url_safety.py");
     const result = spawnSync4(PythonManager.getPythonPath(), [scriptPath, "--url", url], {
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"]
@@ -10540,8 +10758,8 @@ var init_effort_score2 = __esm({
 });
 
 // lib/reports/pdf-generator.ts
-import path32 from "path";
-import fs31 from "fs";
+import path33 from "path";
+import fs32 from "fs";
 var PDFGenerator;
 var init_pdf_generator = __esm({
   "lib/reports/pdf-generator.ts"() {
@@ -10552,12 +10770,12 @@ var init_pdf_generator = __esm({
        * Generates a PDF report using the Claude SEO report generator
        */
       static generate(data, outputPath) {
-        const outputDir = path32.dirname(outputPath);
-        if (!fs31.existsSync(outputDir)) {
-          fs31.mkdirSync(outputDir, { recursive: true });
+        const outputDir = path33.dirname(outputPath);
+        if (!fs32.existsSync(outputDir)) {
+          fs32.mkdirSync(outputDir, { recursive: true });
         }
-        const tempDataPath = path32.join(outputDir, `temp-report-data-${Date.now()}.json`);
-        fs31.writeFileSync(tempDataPath, JSON.stringify(data.data, null, 2));
+        const tempDataPath = path33.join(outputDir, `temp-report-data-${Date.now()}.json`);
+        fs32.writeFileSync(tempDataPath, JSON.stringify(data.data, null, 2));
         try {
           if (!PythonManager.isPythonAvailable()) {
             throw new Error("Python not available - install Python 3.10+");
@@ -10587,7 +10805,7 @@ var init_pdf_generator = __esm({
             timeout: 12e4
             // 2 minutes
           });
-          if (result.code === 0 && fs31.existsSync(outputPath)) {
+          if (result.code === 0 && fs32.existsSync(outputPath)) {
             console.log(`PDF report generated successfully: ${outputPath}`);
             return outputPath;
           } else {
@@ -10598,8 +10816,8 @@ var init_pdf_generator = __esm({
           console.error("PDF generation error:", error);
           throw new Error(`PDF generation failed: ${error}`);
         } finally {
-          if (fs31.existsSync(tempDataPath)) {
-            fs31.unlinkSync(tempDataPath);
+          if (fs32.existsSync(tempDataPath)) {
+            fs32.unlinkSync(tempDataPath);
           }
         }
       }
@@ -10639,8 +10857,8 @@ var init_pdf_generator = __esm({
 
 // lib/reports/reports.ts
 import { spawnSync as spawnSync5 } from "child_process";
-import path33 from "path";
-import fs32 from "fs";
+import path34 from "path";
+import fs33 from "fs";
 var ReportGenerator;
 var init_reports = __esm({
   "lib/reports/reports.ts"() {
@@ -10661,10 +10879,10 @@ var init_reports = __esm({
           outputDir = "reports",
           filename = `seoflow-report-${Date.now()}.${format}`
         } = options;
-        if (!fs32.existsSync(outputDir)) {
-          fs32.mkdirSync(outputDir, { recursive: true });
+        if (!fs33.existsSync(outputDir)) {
+          fs33.mkdirSync(outputDir, { recursive: true });
         }
-        const outputPath = path33.join(outputDir, filename);
+        const outputPath = path34.join(outputDir, filename);
         try {
           if (format === "pdf") {
             return PDFGenerator.generateSimpleReport(data, new URL(data.url).hostname, outputPath);
@@ -10674,7 +10892,7 @@ var init_reports = __esm({
             if (result.error || result.status !== 0 && result.status !== null) {
               throw new Error(result.stderr || result.error?.message || `google_report exited with status ${result.status}`);
             }
-            if (fs32.existsSync(outputPath)) {
+            if (fs33.existsSync(outputPath)) {
               console.log(`\u2705 Report generated: ${outputPath}`);
               return outputPath;
             } else {
@@ -10695,7 +10913,7 @@ var init_reports = __esm({
        */
       static buildArgs(data, format, includeTechnical, includeContent, includeSchema, includeBacklinks, outputPath) {
         const args = [
-          path33.join(process.cwd(), "python", "google_report.py"),
+          path34.join(process.cwd(), "python", "google_report.py"),
           "--url",
           data.url,
           "--score",
@@ -10737,7 +10955,7 @@ var init_reports = __esm({
           version: "1.0",
           data
         };
-        fs32.writeFileSync(outputPath, JSON.stringify(report, null, 2));
+        fs33.writeFileSync(outputPath, JSON.stringify(report, null, 2));
         console.log(`\u2705 Fallback report generated: ${outputPath}`);
         return outputPath;
       }
@@ -11025,8 +11243,8 @@ __export(steps_exports, {
   stepKeywordResearch: () => stepKeywordResearch,
   stepNeuronWriter: () => stepNeuronWriter
 });
-import fs33 from "fs";
-import path34 from "node:path";
+import fs34 from "fs";
+import path35 from "node:path";
 function sanitizeLog2(s) {
   return String(s ?? "").replace(/[\r\n]/g, " ");
 }
@@ -11163,18 +11381,18 @@ function stepInjectReciprocalLinks(input, opts = {}) {
   const mySlug = input.slug;
   const myTags = (input.frontmatter.tags || []).map((t) => String(t).toLowerCase());
   const myTitle = input.frontmatter.title || mySlug;
-  if (myTags.length === 0 || !fs33.existsSync(postsDir)) {
+  if (myTags.length === 0 || !fs34.existsSync(postsDir)) {
     return { content: input.content, frontmatter: input.frontmatter, changes };
   }
-  const candidateFiles = fs33.readdirSync(postsDir).filter((f) => (f.endsWith(".mdx") || f.endsWith(".md")) && f.replace(/\.mdx?$/, "") !== mySlug);
+  const candidateFiles = fs34.readdirSync(postsDir).filter((f) => (f.endsWith(".mdx") || f.endsWith(".md")) && f.replace(/\.mdx?$/, "") !== mySlug);
   let edited = 0;
   for (const file of candidateFiles) {
     if (edited >= maxEdits) break;
-    const filePath = path34.join(postsDir, file);
+    const filePath = path35.join(postsDir, file);
     const otherSlug = file.replace(/\.mdx?$/, "");
     let raw;
     try {
-      raw = fs33.readFileSync(filePath, "utf8");
+      raw = fs34.readFileSync(filePath, "utf8");
     } catch {
       continue;
     }
@@ -11202,7 +11420,7 @@ ${linkLine}
     if (!opts.dryRun) {
       const updatedFm = otherFm.lastModified ? { ...otherFm, lastModified: (/* @__PURE__ */ new Date()).toISOString().split("T")[0] } : otherFm;
       const newRaw = buildFrontmatterBlock(updatedFm) + newContent;
-      fs33.writeFileSync(filePath, newRaw, "utf8");
+      fs34.writeFileSync(filePath, newRaw, "utf8");
     }
     changes.push(`Reciprocal link: added "${myTitle}" to ${otherSlug} Related Guides`);
     edited++;
@@ -11676,7 +11894,7 @@ async function processPost(slug, filePath, gscPages, auditLog, opts) {
   }
   console.log(`
   \u{1F4C4} ${sanitizeLog2(slug)}`);
-  const raw = fs33.readFileSync(filePath, "utf8");
+  const raw = fs34.readFileSync(filePath, "utf8");
   const parsed = parseMdx(raw);
   const originalKeys = new Set(Object.keys(parsed.frontmatter));
   const strictFm = loadConfig().frontmatter?.allowNewKeys === false;
@@ -11841,7 +12059,7 @@ async function processPost(slug, filePath, gscPages, auditLog, opts) {
         Object.assign(writeFm, state.frontmatter);
       }
       const newRaw = buildFrontmatterBlock(writeFm) + state.content;
-      fs33.writeFileSync(filePath, newRaw, "utf8");
+      fs34.writeFileSync(filePath, newRaw, "utf8");
     }
     console.log(`     ${dryRun ? "[DRY RUN] Would apply" : "\u2705 Written"} (${allChanges.length} changes)`);
     for (const c of allChanges) console.log(`       \u2022 ${c}`);
@@ -11876,20 +12094,20 @@ async function processPost(slug, filePath, gscPages, auditLog, opts) {
 }
 function loadPost(slug) {
   const postsDir = getPostsDir();
-  const filePath = path34.join(postsDir, `${slug}.mdx`);
+  const filePath = path35.join(postsDir, `${slug}.mdx`);
   if (!filePath.endsWith(".mdx") && !filePath.endsWith(".md")) {
-    const mdxPath = path34.join(postsDir, `${slug}.mdx`);
-    const mdPath = path34.join(postsDir, `${slug}.md`);
-    if (fs33.existsSync(mdxPath)) return readPostFile(mdxPath);
-    if (fs33.existsSync(mdPath)) return readPostFile(mdPath);
+    const mdxPath = path35.join(postsDir, `${slug}.mdx`);
+    const mdPath = path35.join(postsDir, `${slug}.md`);
+    if (fs34.existsSync(mdxPath)) return readPostFile(mdxPath);
+    if (fs34.existsSync(mdPath)) return readPostFile(mdPath);
     return null;
   }
-  return fs33.existsSync(filePath) ? readPostFile(filePath) : null;
+  return fs34.existsSync(filePath) ? readPostFile(filePath) : null;
 }
 function readPostFile(filePath) {
-  const raw = fs33.readFileSync(filePath, "utf-8");
+  const raw = fs34.readFileSync(filePath, "utf-8");
   const { frontmatter, content } = parseMdx(raw);
-  if (!frontmatter.slug) frontmatter.slug = path34.basename(filePath, path34.extname(filePath));
+  if (!frontmatter.slug) frontmatter.slug = path35.basename(filePath, path35.extname(filePath));
   return { filePath, content, frontmatter };
 }
 function registerAllStepRunners() {
@@ -12136,8 +12354,8 @@ var run_exports = {};
 __export(run_exports, {
   runPipeline: () => runPipeline2
 });
-import fs34 from "fs";
-import path35 from "path";
+import fs35 from "fs";
+import path36 from "path";
 async function cmdCluster() {
   loadEnv();
   loadConfig();
@@ -12335,8 +12553,8 @@ async function cmdExtensions() {
   }
 }
 async function cmdInit() {
-  const configPath = path35.join(process.cwd(), "seoflow.config.json");
-  if (fs34.existsSync(configPath)) {
+  const configPath = path36.join(process.cwd(), "seoflow.config.json");
+  if (fs35.existsSync(configPath)) {
     console.log("\u2713 seoflow.config.json already exists");
     console.log("  Delete it and re-run to reconfigure, or edit it directly.");
     return;
@@ -12344,8 +12562,8 @@ async function cmdInit() {
   console.log("\n  Run the interactive installer:\n");
   console.log("  bash <(curl -s https://raw.githubusercontent.com/imsankz/seoflow/main/install.sh)\n");
   console.log("  Or copy the template and fill it in:");
-  const templatePath = path35.join(process.cwd(), ".seoflow", "seoflow.config.template.json");
-  if (fs34.existsSync(templatePath)) {
+  const templatePath = path36.join(process.cwd(), ".seoflow", "seoflow.config.template.json");
+  if (fs35.existsSync(templatePath)) {
     console.log(`  cp ${templatePath} seoflow.config.json
 `);
   }
@@ -12356,16 +12574,21 @@ async function cmdStatus() {
   const auditLog = loadAuditLog();
   await detectGscSource();
   const postsDir = getPostsDir();
-  const allFiles = fs34.existsSync(postsDir) ? fs34.readdirSync(postsDir).filter((f) => f.endsWith(".mdx")) : [];
+  const allFiles = fs35.existsSync(postsDir) ? fs35.readdirSync(postsDir).filter((f) => f.endsWith(".mdx")) : [];
   const posts = auditLog.posts || {};
   const completed = Object.values(posts).filter((p) => p.status === "completed").length;
   const pending = allFiles.length - completed;
   const flagged = Object.entries(posts).filter(([, p]) => p.flagged_for_manual);
   const gscPages = await parseGscPages(cfg.gscDays || 28);
+  const { getCurrentVersion: getCurrentVersion2, checkForUpdates: checkForUpdates2 } = await Promise.resolve().then(() => (init_update_checker(), update_checker_exports));
+  const currentVersion = getCurrentVersion2(process.cwd());
+  const updateInfo = await checkForUpdates2({ cwd: process.cwd(), currentVersion }).catch(() => null);
+  const versionLine = updateInfo?.updateAvailable && updateInfo.latestVersion ? `${currentVersion} (update available: ${updateInfo.latestVersion})` : `${currentVersion} (up to date)`;
   const lines = [
     `
 \u{1F4CA} SeoFlow Status \u2014 ${cfg.siteName}`,
     "\u2500".repeat(50),
+    `  Version:        ${versionLine}`,
     `  Posts total:    ${allFiles.length}`,
     `  Completed:      ${completed}`,
     `  Pending:        ${pending}`,
@@ -12421,15 +12644,15 @@ async function cmdStatus() {
 function cmdLearn() {
   loadEnv();
   loadConfig();
-  const learningPath = path35.join(
-    path35.dirname(getAuditLogPath()),
+  const learningPath = path36.join(
+    path36.dirname(getAuditLogPath()),
     "learning.json"
   );
-  if (!fs34.existsSync(learningPath)) {
+  if (!fs35.existsSync(learningPath)) {
     console.log("\n\u26A0\uFE0F  No learning data yet. Run the pipeline on some posts first.\n");
     return;
   }
-  const db = JSON.parse(fs34.readFileSync(learningPath, "utf8"));
+  const db = JSON.parse(fs35.readFileSync(learningPath, "utf8"));
   console.log("\n\u{1F9E0} SeoFlow Learning Insights");
   console.log("\u2500".repeat(60));
   const steps = Object.entries(db.steps || {});
@@ -12463,21 +12686,21 @@ function cmdLearn() {
 function cmdLearningExport(outFile) {
   loadEnv();
   loadConfig();
-  const dataDir = path35.dirname(getAuditLogPath());
-  const learningPath = path35.join(dataDir, "learning.json");
-  const baselinesPath = path35.join(dataDir, "gsc-baselines.json");
+  const dataDir = path36.dirname(getAuditLogPath());
+  const learningPath = path36.join(dataDir, "learning.json");
+  const baselinesPath = path36.join(dataDir, "gsc-baselines.json");
   const bundle = {
     exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
     version: "2.0"
   };
-  if (fs34.existsSync(learningPath)) {
-    bundle.learning = JSON.parse(fs34.readFileSync(learningPath, "utf8"));
+  if (fs35.existsSync(learningPath)) {
+    bundle.learning = JSON.parse(fs35.readFileSync(learningPath, "utf8"));
   }
-  if (fs34.existsSync(baselinesPath)) {
-    bundle.gscBaselines = JSON.parse(fs34.readFileSync(baselinesPath, "utf8"));
+  if (fs35.existsSync(baselinesPath)) {
+    bundle.gscBaselines = JSON.parse(fs35.readFileSync(baselinesPath, "utf8"));
   }
   const dest = outFile || `seoflow-learning-${(/* @__PURE__ */ new Date()).toISOString().split("T")[0]}.json`;
-  fs34.writeFileSync(dest, JSON.stringify(bundle, null, 2));
+  fs35.writeFileSync(dest, JSON.stringify(bundle, null, 2));
   console.log(`
 \u2705 Learning data exported to: ${dest}`);
   console.log("   Import on another machine: seoflow learning import " + dest + "\n");
@@ -12485,21 +12708,21 @@ function cmdLearningExport(outFile) {
 function cmdLearningImport(inFile) {
   loadEnv();
   loadConfig();
-  if (!inFile || !fs34.existsSync(inFile)) {
+  if (!inFile || !fs35.existsSync(inFile)) {
     console.error(`
 \u274C File not found: ${inFile || "(no file specified)"}`);
     console.error("   Usage: seoflow learning import <file.json>\n");
     process.exit(1);
   }
-  const bundle = JSON.parse(fs34.readFileSync(inFile, "utf8"));
-  const dataDir = path35.dirname(getAuditLogPath());
-  if (!fs34.existsSync(dataDir)) fs34.mkdirSync(dataDir, { recursive: true });
+  const bundle = JSON.parse(fs35.readFileSync(inFile, "utf8"));
+  const dataDir = path36.dirname(getAuditLogPath());
+  if (!fs35.existsSync(dataDir)) fs35.mkdirSync(dataDir, { recursive: true });
   if (bundle.learning) {
-    fs34.writeFileSync(path35.join(dataDir, "learning.json"), JSON.stringify(bundle.learning, null, 2));
+    fs35.writeFileSync(path36.join(dataDir, "learning.json"), JSON.stringify(bundle.learning, null, 2));
     console.log("  \u2705 Imported learning.json");
   }
   if (bundle.gscBaselines) {
-    fs34.writeFileSync(path35.join(dataDir, "gsc-baselines.json"), JSON.stringify(bundle.gscBaselines, null, 2));
+    fs35.writeFileSync(path36.join(dataDir, "gsc-baselines.json"), JSON.stringify(bundle.gscBaselines, null, 2));
     console.log("  \u2705 Imported gsc-baselines.json");
   }
   console.log(`
@@ -12574,8 +12797,8 @@ async function runPipeline2() {
       console.log(`   \u2192 ${note}`);
       try {
         const { execSync } = await import("node:child_process");
-        const syncScript = path35.join(process.cwd(), "scripts", "sync-seo-brain-to-obsidian.sh");
-        if (fs34.existsSync(syncScript)) {
+        const syncScript = path36.join(process.cwd(), "scripts", "sync-seo-brain-to-obsidian.sh");
+        if (fs35.existsSync(syncScript)) {
           execSync(`bash "${syncScript}"`, { stdio: "inherit", cwd: process.cwd() });
         }
       } catch {
@@ -12654,11 +12877,11 @@ ${"\u2550".repeat(60)}`);
 `);
     console.log(result.report);
     if (!DRY_RUN) {
-      const reportsDir = path35.join(process.cwd(), ".seoflow", "reports");
-      if (!fs34.existsSync(reportsDir)) fs34.mkdirSync(reportsDir, { recursive: true });
+      const reportsDir = path36.join(process.cwd(), ".seoflow", "reports");
+      if (!fs35.existsSync(reportsDir)) fs35.mkdirSync(reportsDir, { recursive: true });
       const domain = result.url.replace(/https?:\/\//, "").replace(/[\/:]/g, "_");
       const timestamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      const reportPath = path35.join(reportsDir, `${timestamp}-${domain}.md`);
+      const reportPath = path36.join(reportsDir, `${timestamp}-${domain}.md`);
       const header = `# SEO Audit: ${result.url}
 
 **Date:** ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}
@@ -12670,7 +12893,7 @@ ${"\u2550".repeat(60)}`);
         const { writeDataSidecar: writeDataSidecar2 } = await Promise.resolve().then(() => (init_structured_output(), structured_output_exports));
         writeDataSidecar2(reportPath, result.data);
       }
-      fs34.writeFileSync(reportPath, reportContent);
+      fs35.writeFileSync(reportPath, reportContent);
       console.log(`
 \u{1F4DD} Report saved: ${reportPath}`);
     }
@@ -12786,7 +13009,7 @@ ${"\u2550".repeat(60)}`);
     }
     return;
   }
-  const files = fs34.readdirSync(postsDir).filter((f) => f.endsWith(".mdx"));
+  const files = fs35.readdirSync(postsDir).filter((f) => f.endsWith(".mdx"));
   console.log(`\u{1F4C1} ${files.length} posts
 `);
   let candidates = files.map((f) => {
@@ -12795,7 +13018,7 @@ ${"\u2550".repeat(60)}`);
     const prediction = predictPriority(slug, gsc);
     return {
       slug,
-      filePath: path35.join(postsDir, f),
+      filePath: path36.join(postsDir, f),
       priority: prediction.totalScore || 0,
       gsc,
       patterns: prediction.patterns
@@ -12832,7 +13055,7 @@ ${"\u2500".repeat(60)}`);
         initBrain2();
         const fm = (() => {
           try {
-            const raw = fs34.readFileSync(c.filePath, "utf8");
+            const raw = fs35.readFileSync(c.filePath, "utf8");
             const match = raw.match(/^---\n([\s\S]*?)\n---/);
             return {};
           } catch {
@@ -12849,7 +13072,7 @@ ${"\u2500".repeat(60)}`);
     }
     if (!DRY_RUN && r.after) {
       try {
-        const raw = fs34.readFileSync(c.filePath, "utf8");
+        const raw = fs35.readFileSync(c.filePath, "utf8");
         const parsed = await Promise.resolve().then(() => (init_mdx_parser(), mdx_parser_exports));
         const fm = parsed.parseMdx(raw).frontmatter;
         recordContentSnapshot(c.slug, {
@@ -12981,8 +13204,8 @@ __export(notifications_exports, {
   saveApprovals: () => saveApprovals,
   sendNotification: () => sendNotification
 });
-import fs35 from "node:fs";
-import path36 from "node:path";
+import fs36 from "node:fs";
+import path37 from "node:path";
 function nextApprovalId() {
   _approvalCounter++;
   const ts = Date.now().toString(36);
@@ -12991,15 +13214,15 @@ function nextApprovalId() {
 }
 function getApprovalsPath(cwd) {
   const baseDir = cwd ?? process.cwd();
-  return path36.join(baseDir, ".seoflow", "data", "approvals.json");
+  return path37.join(baseDir, ".seoflow", "data", "approvals.json");
 }
 function loadApprovals(cwd) {
   const filePath = getApprovalsPath(cwd);
-  if (!fs35.existsSync(filePath)) {
+  if (!fs36.existsSync(filePath)) {
     return [];
   }
   try {
-    const parsed = JSON.parse(fs35.readFileSync(filePath, "utf-8"));
+    const parsed = JSON.parse(fs36.readFileSync(filePath, "utf-8"));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -13007,8 +13230,8 @@ function loadApprovals(cwd) {
 }
 function saveApprovals(items, cwd) {
   const filePath = getApprovalsPath(cwd);
-  fs35.mkdirSync(path36.dirname(filePath), { recursive: true });
-  fs35.writeFileSync(filePath, JSON.stringify(items, null, 2), "utf-8");
+  fs36.mkdirSync(path37.dirname(filePath), { recursive: true });
+  fs36.writeFileSync(filePath, JSON.stringify(items, null, 2), "utf-8");
 }
 function createApprovalRequest(input, cwd) {
   const approvals = loadApprovals(cwd);
@@ -13155,19 +13378,19 @@ __export(triggers_exports, {
   loadTriggers: () => loadTriggers,
   saveTriggers: () => saveTriggers
 });
-import fs36 from "node:fs";
-import path37 from "node:path";
+import fs37 from "node:fs";
+import path38 from "node:path";
 function getTriggersPath(cwd) {
   const baseDir = cwd ?? process.cwd();
-  return path37.join(baseDir, ".seoflow", "data", "triggers.json");
+  return path38.join(baseDir, ".seoflow", "data", "triggers.json");
 }
 function loadTriggers(cwd) {
   const filePath = getTriggersPath(cwd);
-  if (!fs36.existsSync(filePath)) {
+  if (!fs37.existsSync(filePath)) {
     return [];
   }
   try {
-    const parsed = JSON.parse(fs36.readFileSync(filePath, "utf-8"));
+    const parsed = JSON.parse(fs37.readFileSync(filePath, "utf-8"));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -13175,8 +13398,8 @@ function loadTriggers(cwd) {
 }
 function saveTriggers(rules, cwd) {
   const filePath = getTriggersPath(cwd);
-  fs36.mkdirSync(path37.dirname(filePath), { recursive: true });
-  fs36.writeFileSync(filePath, JSON.stringify(rules, null, 2), "utf-8");
+  fs37.mkdirSync(path38.dirname(filePath), { recursive: true });
+  fs37.writeFileSync(filePath, JSON.stringify(rules, null, 2), "utf-8");
 }
 function addTrigger(input, cwd) {
   const rules = loadTriggers(cwd);
@@ -13268,6 +13491,8 @@ var HELP = `
     ui [--port <n>]      Start local Workspace Dashboard UI (default 4310)
     approvals [list]     List, approve, or reject pending agent proposals
     triggers [list|add]  Manage event-driven agent trigger rules
+    update [--check]     Check for or apply SeoFlow updates
+    --version, -v        Show current SeoFlow version
 
   FLAGS (audit, generate, publish)
     --slug <slug>        Process only this post
@@ -13330,52 +13555,108 @@ async function main() {
     console.log(HELP);
     return;
   }
-  if (command === "init") {
-    const { interactiveInit: interactiveInit2 } = await Promise.resolve().then(() => (init_init(), init_exports));
-    await interactiveInit2();
+  if (command === "--version" || command === "-v") {
+    const { getCurrentVersion: getCurrentVersion2 } = await Promise.resolve().then(() => (init_update_checker(), update_checker_exports));
+    console.log(getCurrentVersion2(process.cwd()));
     return;
   }
-  if (command === "extensions") {
-    await runExtensions(rest);
+  if (command === "update" || command === "check-update") {
+    await runUpdateCli(command === "check-update" ? ["--check", ...rest] : rest);
     return;
   }
-  if (command === "mcp") {
-    const { startMcpServer: startMcpServer2 } = await Promise.resolve().then(() => (init_server(), server_exports));
-    startMcpServer2();
+  const shouldNotifyUpdate = command !== "mcp";
+  const updateCheckPromise = shouldNotifyUpdate ? Promise.resolve().then(() => (init_update_checker(), update_checker_exports)).then(({ checkForUpdates: checkForUpdates2 }) => checkForUpdates2({ cwd: process.cwd() })).catch(() => null) : Promise.resolve(null);
+  const maybePrintUpdateNotice = async () => {
+    if (!shouldNotifyUpdate || command === "ui") return;
+    const info = await Promise.race([
+      updateCheckPromise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 500))
+    ]);
+    if (info?.updateAvailable) {
+      const { formatUpdateNotice: formatUpdateNotice2 } = await Promise.resolve().then(() => (init_update_checker(), update_checker_exports));
+      const notice = formatUpdateNotice2(info, process.cwd());
+      if (notice) console.error(notice);
+    }
+  };
+  try {
+    if (command === "init") {
+      const { interactiveInit: interactiveInit2 } = await Promise.resolve().then(() => (init_init(), init_exports));
+      await interactiveInit2();
+      return;
+    }
+    if (command === "extensions") {
+      await runExtensions(rest);
+      return;
+    }
+    if (command === "mcp") {
+      const { startMcpServer: startMcpServer2 } = await Promise.resolve().then(() => (init_server(), server_exports));
+      startMcpServer2();
+      return;
+    }
+    if (command === "schedule") {
+      await runSchedule(rest);
+      return;
+    }
+    if (command === "agent") {
+      await runAgentCli(rest);
+      return;
+    }
+    if (command === "ui") {
+      const portIdx = rest.indexOf("--port");
+      const port = portIdx !== -1 && rest[portIdx + 1] ? Number(rest[portIdx + 1]) : 4310;
+      const { startUiServer: startUiServer2 } = await Promise.resolve().then(() => (init_server2(), server_exports2));
+      startUiServer2({ port, cwd: process.cwd() });
+      return;
+    }
+    if (command === "approvals") {
+      await runApprovalsCli(rest);
+      return;
+    }
+    if (command === "triggers") {
+      await runTriggersCli(rest);
+      return;
+    }
+    if (RUN_TS_VERBS.has(command) || command.startsWith("--")) {
+      process.argv = [node, script, ...[command, ...rest].filter(Boolean)];
+      const { runPipeline: runPipeline3 } = await Promise.resolve().then(() => (init_run(), run_exports));
+      await runPipeline3();
+      return;
+    }
+    console.error(`Unknown command: ${command}`);
+    console.log(HELP);
+    process.exit(1);
+  } finally {
+    await maybePrintUpdateNotice();
+  }
+}
+async function runUpdateCli(args) {
+  const fs38 = await import("node:fs");
+  const path39 = await import("node:path");
+  const { execFileSync: execFileSync2 } = await import("node:child_process");
+  const { checkForUpdates: checkForUpdates2, formatUpdateNotice: formatUpdateNotice2 } = await Promise.resolve().then(() => (init_update_checker(), update_checker_exports));
+  const checkOnly = args.includes("--check");
+  const cwd = process.cwd();
+  const result = await checkForUpdates2({ cwd, force: true });
+  if (result.source === "error") {
+    console.error(`\u26A0\uFE0F  ${result.error}`);
+    console.log(`   Current version: ${result.currentVersion}`);
+    process.exitCode = 1;
     return;
   }
-  if (command === "schedule") {
-    await runSchedule(rest);
-    return;
+  if (result.updateAvailable && result.latestVersion) {
+    console.log(formatUpdateNotice2(result, cwd));
+  } else {
+    console.log(`\u2705 SeoFlow is up to date (v${result.currentVersion}).`);
   }
-  if (command === "agent") {
-    await runAgentCli(rest);
-    return;
+  if (checkOnly) return;
+  const localUpdater = path39.join(cwd, ".seoflow", "update.sh");
+  if (fs38.existsSync(localUpdater)) {
+    console.log("\n\u{1F504} Running .seoflow/update.sh...");
+    execFileSync2("bash", [localUpdater], { cwd, stdio: "inherit" });
+  } else if (result.updateAvailable) {
+    console.log("\nTo update your global/npm CLI, run:");
+    console.log("  npm install -g @imsankz/seoflow@latest\n");
   }
-  if (command === "ui") {
-    const portIdx = rest.indexOf("--port");
-    const port = portIdx !== -1 && rest[portIdx + 1] ? Number(rest[portIdx + 1]) : 4310;
-    const { startUiServer: startUiServer2 } = await Promise.resolve().then(() => (init_server2(), server_exports2));
-    startUiServer2({ port, cwd: process.cwd() });
-    return;
-  }
-  if (command === "approvals") {
-    await runApprovalsCli(rest);
-    return;
-  }
-  if (command === "triggers") {
-    await runTriggersCli(rest);
-    return;
-  }
-  if (RUN_TS_VERBS.has(command) || command.startsWith("--")) {
-    process.argv = [node, script, ...[command, ...rest].filter(Boolean)];
-    const { runPipeline: runPipeline3 } = await Promise.resolve().then(() => (init_run(), run_exports));
-    await runPipeline3();
-    return;
-  }
-  console.error(`Unknown command: ${command}`);
-  console.log(HELP);
-  process.exit(1);
 }
 async function runExtensions(args) {
   const { formatExtensionStatus: formatExtensionStatus2, getSupportedExtensions: getSupportedExtensions2, installExtension: installExtension2, getExtensionState: getExtensionState2 } = await Promise.resolve().then(() => (init_extensions(), extensions_exports));
