@@ -127,6 +127,9 @@ Full walkthrough (config, GSC setup, first audit run): **[docs/getting-started.m
 | `seoflow mcp` | Start the zero-dependency stdio MCP server |
 | `seoflow schedule [init\|list\|add\|rm]` | Manage 24/7 scheduled jobs and `.github/workflows/seoflow-cron.yml` |
 | `seoflow agent [list\|run <id>]` | List or run specialist SEO agents directly |
+| `seoflow ui [--port 4310]` | Start the local Workspace Dashboard UI |
+| `seoflow approvals [list\|approve\|reject]` | Manage pending agent proposals and approvals |
+| `seoflow triggers [list\|add\|eval]` | Manage event-driven agent trigger rules |
 
 ### Global Flags
 
