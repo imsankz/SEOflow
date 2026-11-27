@@ -49,7 +49,7 @@ interface McpToolDef {
 const PROTOCOL_VERSION = '2024-11-05';
 const SERVER_INFO = {
   name: 'seoflow',
-  version: '0.3.3',
+  version: '0.4.0',
 };
 
 const TOOLS: McpToolDef[] = [
