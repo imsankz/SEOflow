@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const CURRENT_VERSION = '0.5.1';
+declare const __SEOFLOW_VERSION__: string | undefined;
+
+export const CURRENT_VERSION = '0.5.2';
 export const NPM_LATEST_URL = 'https://registry.npmjs.org/@imsankz/seoflow/latest';
 export const GITHUB_PKG_URL = 'https://raw.githubusercontent.com/imsankz/seoflow/main/package.json';
 export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -99,6 +101,10 @@ export function getCurrentVersion(cwd = process.cwd()): string {
     } catch {
       // ignore malformed package.json
     }
+  }
+
+  if (typeof __SEOFLOW_VERSION__ !== 'undefined' && __SEOFLOW_VERSION__) {
+    return __SEOFLOW_VERSION__;
   }
 
   return CURRENT_VERSION;

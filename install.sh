@@ -49,31 +49,56 @@ mkdir -p \
   "$SEOFLOW_DIR/data" \
   "$SEOFLOW_DIR/hooks"
 
-# Core pipeline files
-PIPELINE_FILES=(
-  "run.ts"
-  "lib/types.ts" "lib/config.ts" "lib/env-loader.ts" "lib/mdx-parser.ts"
-  "lib/gsc-parser.ts" "lib/gsc-client.ts" "lib/gemini-client.ts"
-  "lib/openrouter-client.ts" "lib/ai-provider.ts" "lib/pexels-client.ts"
-  "lib/neuronwriter.ts" "lib/audit-log.ts" "lib/ubersuggest-client.ts"
-  "lib/learning.ts" "lib/generator.ts" "lib/publisher.ts"
-  "lib/validator.ts" "lib/schema.ts" "lib/cluster.ts" "lib/content-brief.ts"
-  "lib/update-checker.ts"
-  "lib/technical/psi.ts" "lib/content-quality/content-quality.ts"
-  "lib/reports/reports.ts" "lib/reports/pdf-generator.ts"
-  "lib/drift/drift.ts" "lib/backlinks/backlinks.ts"
-  "lib/python/python-manager.ts"
-  "pipeline/steps.ts" "pipeline/technical.ts"
-  "pipeline/content-quality.ts" "pipeline/report-export.ts"
-  "update.sh"
-)
+ARCHIVE_URL="https://github.com/imsankz/seoflow/archive/refs/heads/main.tar.gz"
+ARCHIVE_SYNCED=false
 
-for f in "${PIPELINE_FILES[@]}"; do
-  dest_dir="$SEOFLOW_DIR/$(dirname "$f")"
-  mkdir -p "$dest_dir"
-  curl -sSfL "$REPO/$f" -o "$SEOFLOW_DIR/$f" 2>/dev/null || warn "Could not fetch $f (skipping)"
-done
-success "Pipeline downloaded"
+if command -v tar &>/dev/null; then
+  TMP_ARCHIVE_DIR="$(mktemp -d)"
+  if curl -sSfL "$ARCHIVE_URL" | tar -xz -C "$TMP_ARCHIVE_DIR" 2>/dev/null; then
+    EXTRACTED_ROOT="$(find "$TMP_ARCHIVE_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+    if [ -n "$EXTRACTED_ROOT" ] && [ -f "$EXTRACTED_ROOT/run.ts" ]; then
+      cp "$EXTRACTED_ROOT/run.ts" "$SEOFLOW_DIR/run.ts"
+      cp "$EXTRACTED_ROOT/package.json" "$SEOFLOW_DIR/package.json" 2>/dev/null || true
+      cp "$EXTRACTED_ROOT/update.sh" "$SEOFLOW_DIR/update.sh"
+      cp "$EXTRACTED_ROOT/install.sh" "$SEOFLOW_DIR/install.sh"
+      chmod +x "$SEOFLOW_DIR/update.sh" "$SEOFLOW_DIR/install.sh" 2>/dev/null || true
+      rm -rf "$SEOFLOW_DIR/lib" "$SEOFLOW_DIR/pipeline"
+      cp -R "$EXTRACTED_ROOT/lib" "$SEOFLOW_DIR/lib"
+      cp -R "$EXTRACTED_ROOT/pipeline" "$SEOFLOW_DIR/pipeline"
+      ARCHIVE_SYNCED=true
+      success "Pipeline downloaded (full archive sync)"
+    fi
+  fi
+  rm -rf "$TMP_ARCHIVE_DIR"
+fi
+
+if [ "$ARCHIVE_SYNCED" = false ]; then
+  # Fallback: core pipeline files
+  PIPELINE_FILES=(
+    "run.ts"
+    "lib/types.ts" "lib/config.ts" "lib/env-loader.ts" "lib/mdx-parser.ts"
+    "lib/gsc-parser.ts" "lib/gsc-client.ts" "lib/gemini-client.ts"
+    "lib/openrouter-client.ts" "lib/ai-provider.ts" "lib/pexels-client.ts"
+    "lib/neuronwriter.ts" "lib/audit-log.ts" "lib/ubersuggest-client.ts"
+    "lib/learning.ts" "lib/generator.ts" "lib/publisher.ts"
+    "lib/validator.ts" "lib/schema.ts" "lib/cluster.ts" "lib/content-brief.ts"
+    "lib/update-checker.ts"
+    "lib/technical/psi.ts" "lib/content-quality/content-quality.ts"
+    "lib/reports/reports.ts" "lib/reports/pdf-generator.ts"
+    "lib/drift/drift.ts" "lib/backlinks/backlinks.ts"
+    "lib/python/python-manager.ts"
+    "pipeline/steps.ts" "pipeline/technical.ts"
+    "pipeline/content-quality.ts" "pipeline/report-export.ts"
+    "update.sh"
+  )
+
+  for f in "${PIPELINE_FILES[@]}"; do
+    dest_dir="$SEOFLOW_DIR/$(dirname "$f")"
+    mkdir -p "$dest_dir"
+    curl -sSfL "$REPO/$f" -o "$SEOFLOW_DIR/$f" 2>/dev/null || warn "Could not fetch $f (skipping)"
+  done
+  success "Pipeline downloaded"
+fi
 
 
 # ─── Step 2: Download agents ───────────────────────────────────────────────────

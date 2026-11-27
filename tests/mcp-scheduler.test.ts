@@ -49,10 +49,11 @@ describe('MCP Server (handleMcpRequest)', () => {
       capabilities: Record<string, unknown>;
       serverInfo: { name: string; version: string };
     };
+    const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
     assert.equal(result.protocolVersion, '2024-11-05');
     assert.deepEqual(result.capabilities, { tools: {} });
     assert.equal(result.serverInfo.name, 'seoflow');
-    assert.equal(result.serverInfo.version, '0.5.1');
+    assert.equal(result.serverInfo.version, pkg.version);
   });
 
   it('handles notifications/initialized by returning null and ping by returning {}', async () => {
@@ -71,7 +72,7 @@ describe('MCP Server (handleMcpRequest)', () => {
     assert.deepEqual(pong.result, {});
   });
 
-  it('lists all 6 expected tools via tools/list', async () => {
+  it('lists all 8 expected tools via tools/list', async () => {
     const res = await handleMcpRequest({
       jsonrpc: '2.0',
       id: 3,
@@ -88,7 +89,28 @@ describe('MCP Server (handleMcpRequest)', () => {
       'seoflow_schedules_list',
       'seoflow_schedule_add',
       'seoflow_activity_log',
+      'seoflow_check_update',
+      'seoflow_apply_update',
     ]);
+  });
+
+  it('calls seoflow_apply_update in dry-run mode when confirm is omitted', async () => {
+    const res = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 30,
+      method: 'tools/call',
+      params: {
+        name: 'seoflow_apply_update',
+        arguments: {},
+      },
+    });
+    assert.ok(res);
+    assert.equal(res.error, undefined);
+    const text = (res.result as { content: Array<{ text: string }> }).content[0].text;
+    const payload = JSON.parse(text);
+    assert.equal(payload.applied, false);
+    assert.equal(payload.dryRun, true);
+    assert.ok(typeof payload.command === 'string' && payload.command.length > 0);
   });
 
   it('calls seoflow_list_agents against agents/*.md', () =>

@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
 
 const isWatch = process.argv.includes('--watch');
 
@@ -39,6 +40,9 @@ async function build() {
     tsconfig: path.join(__dirname, 'tsconfig.json'),
     outbase: __dirname,
     packages: 'external',
+    define: {
+      __SEOFLOW_VERSION__: JSON.stringify(pkg.version),
+    },
   });
 
   if (isWatch) {

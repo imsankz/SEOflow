@@ -303,7 +303,10 @@ function renderDashboardHtml(): string {
 </head>
 <body>
   <header>
-    <h1>SeoFlow Workspace Dashboard</h1>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <h1>SeoFlow Workspace Dashboard</h1>
+      <span id="version-badge" class="badge">v...</span>
+    </div>
     <div class="header-actions">
       <button id="refreshBtn" type="button">Refresh</button>
       <button id="themeBtn" type="button">Toggle Theme</button>
@@ -373,6 +376,17 @@ function renderDashboardHtml(): string {
         fetch('/api/artifacts').then((r) => r.json()),
         fetch('/api/approvals').then((r) => r.json()),
       ]);
+
+      const versionBadge = document.getElementById('version-badge');
+      if (versionBadge && overview.version) {
+        if (overview.update && overview.update.updateAvailable && overview.update.latestVersion) {
+          versionBadge.className = 'badge pending';
+          versionBadge.textContent = 'v' + overview.version + ' → v' + overview.update.latestVersion + ' available';
+        } else {
+          versionBadge.className = 'badge ok';
+          versionBadge.textContent = 'v' + overview.version;
+        }
+      }
 
       document.getElementById('stat-pipeline').textContent =
         overview.pipeline.status + ' (' + overview.pipeline.currentPhase + ')';

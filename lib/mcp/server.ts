@@ -5,11 +5,13 @@
  * scheduled workflows, and agent activity logs to MCP clients.
  */
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { readBrainSummary } from '../brain';
 import { addSchedule, loadSchedules } from '../scheduler';
+import { checkForUpdates, getCurrentVersion } from '../update-checker';
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -49,7 +51,7 @@ interface McpToolDef {
 const PROTOCOL_VERSION = '2024-11-05';
 const SERVER_INFO = {
   name: 'seoflow',
-  version: '0.5.1',
+  version: getCurrentVersion(),
 };
 
 const TOOLS: McpToolDef[] = [
@@ -115,6 +117,32 @@ const TOOLS: McpToolDef[] = [
         limit: {
           type: 'number',
           description: 'Maximum number of recent activity entries to return (default 20).',
+        },
+      },
+    },
+  },
+  {
+    name: 'seoflow_check_update',
+    description: 'Check if a newer version of SeoFlow is available on npm or GitHub.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        force: {
+          type: 'boolean',
+          description: 'Bypass the 24-hour cache and check remotely right now.',
+        },
+      },
+    },
+  },
+  {
+    name: 'seoflow_apply_update',
+    description: 'Update SeoFlow via .seoflow/update.sh (for repo installs) or npm install -g @imsankz/seoflow@latest.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        confirm: {
+          type: 'boolean',
+          description: 'Set true to execute the update; omit or false to preview the update command.',
         },
       },
     },
@@ -186,11 +214,11 @@ function listAgents(agentsDir: string): Array<{ name: string; description: strin
   });
 }
 
-function handleToolCall(
+async function handleToolCall(
   name: string,
   args: Record<string, unknown>,
   deps: McpDeps,
-): { ok: true; value: unknown } | { ok: false; code: number; message: string } {
+): Promise<{ ok: true; value: unknown } | { ok: false; code: number; message: string }> {
   const cwd = deps.cwd ?? process.cwd();
   const agentsDir = deps.agentsDir ?? path.join(cwd, 'agents');
 
@@ -309,6 +337,66 @@ function handleToolCall(
       };
     }
 
+    case 'seoflow_check_update': {
+      const force = typeof args.force === 'boolean' ? args.force : false;
+      const result = await checkForUpdates({ cwd, force });
+      const hasLocalUpdater = fs.existsSync(path.join(cwd, '.seoflow', 'update.sh'));
+      return {
+        ok: true,
+        value: textResult({
+          ...result,
+          updateCommands: hasLocalUpdater
+            ? ['bash .seoflow/update.sh', 'npm install -g @imsankz/seoflow@latest']
+            : ['npm install -g @imsankz/seoflow@latest'],
+        }),
+      };
+    }
+
+    case 'seoflow_apply_update': {
+      const confirm = typeof args.confirm === 'boolean' ? args.confirm : false;
+      const localUpdater = path.join(cwd, '.seoflow', 'update.sh');
+      const hasLocalUpdater = fs.existsSync(localUpdater);
+      const command = hasLocalUpdater
+        ? 'bash .seoflow/update.sh'
+        : 'npm install -g @imsankz/seoflow@latest';
+
+      if (!confirm) {
+        return {
+          ok: true,
+          value: textResult({
+            applied: false,
+            dryRun: true,
+            command,
+            message: 'Pass confirm: true to run the update command.',
+          }),
+        };
+      }
+
+      try {
+        const output = hasLocalUpdater
+          ? execFileSync('bash', [localUpdater], { cwd, encoding: 'utf8', timeout: 120_000 })
+          : execFileSync('npm', ['install', '-g', '@imsankz/seoflow@latest'], {
+              cwd,
+              encoding: 'utf8',
+              timeout: 120_000,
+            });
+        return {
+          ok: true,
+          value: textResult({
+            applied: true,
+            command,
+            output: output.slice(-2000),
+          }),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          code: -32603,
+          message: `Update failed (${command}): ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
     default:
       return {
         ok: false,
@@ -355,7 +443,7 @@ export async function handleMcpRequest(
         params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
           ? (params.arguments as Record<string, unknown>)
           : {};
-      const outcome = handleToolCall(toolName, args, deps);
+      const outcome = await handleToolCall(toolName, args, deps);
       if (!outcome.ok) {
         return errResponse(id, outcome.code, outcome.message);
       }

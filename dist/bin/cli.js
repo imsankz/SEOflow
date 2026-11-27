@@ -75,6 +75,9 @@ function getCurrentVersion(cwd = process.cwd()) {
     } catch {
     }
   }
+  if ("0.5.2") {
+    return "0.5.2";
+  }
   return CURRENT_VERSION;
 }
 function resolveCachePath(cwd = process.cwd(), explicitPath) {
@@ -216,7 +219,7 @@ var CURRENT_VERSION, NPM_LATEST_URL, GITHUB_PKG_URL, DEFAULT_TTL_MS, DEFAULT_TIM
 var init_update_checker = __esm({
   "lib/update-checker.ts"() {
     "use strict";
-    CURRENT_VERSION = "0.5.1";
+    CURRENT_VERSION = "0.5.2";
     NPM_LATEST_URL = "https://registry.npmjs.org/@imsankz/seoflow/latest";
     GITHUB_PKG_URL = "https://raw.githubusercontent.com/imsankz/seoflow/main/package.json";
     DEFAULT_TTL_MS = 24 * 60 * 60 * 1e3;
@@ -776,6 +779,7 @@ __export(server_exports, {
   handleMcpRequest: () => handleMcpRequest,
   startMcpServer: () => startMcpServer
 });
+import { execFileSync } from "node:child_process";
 import fs5 from "node:fs";
 import path5 from "node:path";
 import readline2 from "node:readline";
@@ -830,7 +834,7 @@ function listAgents(agentsDir) {
     };
   });
 }
-function handleToolCall(name, args, deps) {
+async function handleToolCall(name, args, deps) {
   const cwd = deps.cwd ?? process.cwd();
   const agentsDir = deps.agentsDir ?? path5.join(cwd, "agents");
   switch (name) {
@@ -925,6 +929,56 @@ function handleToolCall(name, args, deps) {
         value: textResult({ count: entries.length, entries })
       };
     }
+    case "seoflow_check_update": {
+      const force = typeof args.force === "boolean" ? args.force : false;
+      const result = await checkForUpdates({ cwd, force });
+      const hasLocalUpdater = fs5.existsSync(path5.join(cwd, ".seoflow", "update.sh"));
+      return {
+        ok: true,
+        value: textResult({
+          ...result,
+          updateCommands: hasLocalUpdater ? ["bash .seoflow/update.sh", "npm install -g @imsankz/seoflow@latest"] : ["npm install -g @imsankz/seoflow@latest"]
+        })
+      };
+    }
+    case "seoflow_apply_update": {
+      const confirm = typeof args.confirm === "boolean" ? args.confirm : false;
+      const localUpdater = path5.join(cwd, ".seoflow", "update.sh");
+      const hasLocalUpdater = fs5.existsSync(localUpdater);
+      const command2 = hasLocalUpdater ? "bash .seoflow/update.sh" : "npm install -g @imsankz/seoflow@latest";
+      if (!confirm) {
+        return {
+          ok: true,
+          value: textResult({
+            applied: false,
+            dryRun: true,
+            command: command2,
+            message: "Pass confirm: true to run the update command."
+          })
+        };
+      }
+      try {
+        const output = hasLocalUpdater ? execFileSync("bash", [localUpdater], { cwd, encoding: "utf8", timeout: 12e4 }) : execFileSync("npm", ["install", "-g", "@imsankz/seoflow@latest"], {
+          cwd,
+          encoding: "utf8",
+          timeout: 12e4
+        });
+        return {
+          ok: true,
+          value: textResult({
+            applied: true,
+            command: command2,
+            output: output.slice(-2e3)
+          })
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          code: -32603,
+          message: `Update failed (${command2}): ${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
     default:
       return {
         ok: false,
@@ -955,7 +1009,7 @@ async function handleMcpRequest(req, deps = {}) {
         return errResponse(id, -32602, "Invalid params: tool name is required.");
       }
       const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments : {};
-      const outcome = handleToolCall(toolName, args, deps);
+      const outcome = await handleToolCall(toolName, args, deps);
       if (!outcome.ok) {
         return errResponse(id, outcome.code, outcome.message);
       }
@@ -1002,10 +1056,11 @@ var init_server = __esm({
     "use strict";
     init_brain();
     init_scheduler();
+    init_update_checker();
     PROTOCOL_VERSION = "2024-11-05";
     SERVER_INFO = {
       name: "seoflow",
-      version: "0.5.1"
+      version: getCurrentVersion()
     };
     TOOLS = [
       {
@@ -1070,6 +1125,32 @@ var init_server = __esm({
             limit: {
               type: "number",
               description: "Maximum number of recent activity entries to return (default 20)."
+            }
+          }
+        }
+      },
+      {
+        name: "seoflow_check_update",
+        description: "Check if a newer version of SeoFlow is available on npm or GitHub.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            force: {
+              type: "boolean",
+              description: "Bypass the 24-hour cache and check remotely right now."
+            }
+          }
+        }
+      },
+      {
+        name: "seoflow_apply_update",
+        description: "Update SeoFlow via .seoflow/update.sh (for repo installs) or npm install -g @imsankz/seoflow@latest.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            confirm: {
+              type: "boolean",
+              description: "Set true to execute the update; omit or false to preview the update command."
             }
           }
         }
@@ -2926,7 +3007,10 @@ function renderDashboardHtml() {
 </head>
 <body>
   <header>
-    <h1>SeoFlow Workspace Dashboard</h1>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <h1>SeoFlow Workspace Dashboard</h1>
+      <span id="version-badge" class="badge">v...</span>
+    </div>
     <div class="header-actions">
       <button id="refreshBtn" type="button">Refresh</button>
       <button id="themeBtn" type="button">Toggle Theme</button>
@@ -2996,6 +3080,17 @@ function renderDashboardHtml() {
         fetch('/api/artifacts').then((r) => r.json()),
         fetch('/api/approvals').then((r) => r.json()),
       ]);
+
+      const versionBadge = document.getElementById('version-badge');
+      if (versionBadge && overview.version) {
+        if (overview.update && overview.update.updateAvailable && overview.update.latestVersion) {
+          versionBadge.className = 'badge pending';
+          versionBadge.textContent = 'v' + overview.version + ' \u2192 v' + overview.update.latestVersion + ' available';
+        } else {
+          versionBadge.className = 'badge ok';
+          versionBadge.textContent = 'v' + overview.version;
+        }
+      }
 
       document.getElementById('stat-pipeline').textContent =
         overview.pipeline.status + ' (' + overview.pipeline.currentPhase + ')';
@@ -4385,7 +4480,7 @@ var init_generator = __esm({
 // lib/publisher.ts
 import fs19 from "fs";
 import path18 from "path";
-import { execFileSync } from "child_process";
+import { execFileSync as execFileSync2 } from "child_process";
 function scorePriority2(slug, majorCities, cfg) {
   const s = slug.toLowerCase();
   if (cfg.publishPriority && cfg.publishPriority.length > 0) {
@@ -4497,16 +4592,16 @@ function gitCommit(count, candidates, cfg) {
   const name = cfg.publishing?.gitName || "SeoFlow Publisher";
   const branch = cfg.publishing?.branch || "main";
   try {
-    execFileSync("git", ["config", "user.email", email], { stdio: "ignore" });
+    execFileSync2("git", ["config", "user.email", email], { stdio: "ignore" });
   } catch {
   }
   try {
-    execFileSync("git", ["config", "user.name", name], { stdio: "ignore" });
+    execFileSync2("git", ["config", "user.name", name], { stdio: "ignore" });
   } catch {
   }
-  execFileSync("git", ["add", ...files], { stdio: "inherit" });
-  execFileSync("git", ["commit", "-m", msg], { stdio: "inherit" });
-  execFileSync("git", ["push", "origin", branch], { stdio: "inherit" });
+  execFileSync2("git", ["add", ...files], { stdio: "inherit" });
+  execFileSync2("git", ["commit", "-m", msg], { stdio: "inherit" });
+  execFileSync2("git", ["push", "origin", branch], { stdio: "inherit" });
   console.log(`     \u{1F4E4} Pushed to ${branch}`);
 }
 function pingIndexNow(baseUrl, slug, key) {
@@ -4519,7 +4614,7 @@ function pingIndexNow(baseUrl, slug, key) {
     urlList: [url]
   });
   try {
-    execFileSync("curl", [
+    execFileSync2("curl", [
       "-s",
       "-X",
       "POST",
@@ -13632,7 +13727,7 @@ async function main() {
 async function runUpdateCli(args) {
   const fs38 = await import("node:fs");
   const path39 = await import("node:path");
-  const { execFileSync: execFileSync2 } = await import("node:child_process");
+  const { execFileSync: execFileSync3 } = await import("node:child_process");
   const { checkForUpdates: checkForUpdates2, formatUpdateNotice: formatUpdateNotice2 } = await Promise.resolve().then(() => (init_update_checker(), update_checker_exports));
   const checkOnly = args.includes("--check");
   const cwd = process.cwd();
@@ -13652,7 +13747,7 @@ async function runUpdateCli(args) {
   const localUpdater = path39.join(cwd, ".seoflow", "update.sh");
   if (fs38.existsSync(localUpdater)) {
     console.log("\n\u{1F504} Running .seoflow/update.sh...");
-    execFileSync2("bash", [localUpdater], { cwd, stdio: "inherit" });
+    execFileSync3("bash", [localUpdater], { cwd, stdio: "inherit" });
   } else if (result.updateAvailable) {
     console.log("\nTo update your global/npm CLI, run:");
     console.log("  npm install -g @imsankz/seoflow@latest\n");
