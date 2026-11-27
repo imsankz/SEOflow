@@ -461,6 +461,7 @@
           <li class="hide-mobile"><a href="#agents">20 Agents</a></li>
           <li class="hide-mobile"><a href="#pipeline">Pipeline</a></li>
           <li class="hide-mobile"><a href="#security">Policies &amp; MCP</a></li>
+          <li class="hide-mobile"><a href="#flow-series">*flow* Series</a></li>
           <li><a class="btn btn-secondary btn-sm" href="https://ko-fi.com/chasingwhereabouts" target="_blank" rel="noopener noreferrer">☕ Sponsor</a></li>
           <li><a class="btn btn-secondary btn-sm" href="https://github.com/imsankz/seoflow">GitHub</a></li>
         </ul>
@@ -490,6 +491,7 @@
             <button class="tab-btn" role="tab" aria-selected="true" data-tab="audit">URL Audit</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-tab="agent">Agent Runtime</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-tab="mcp">MCP Server</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="ui">Workspace UI</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-tab="cron">24/7 Cron</button>
           </div>
           <div class="terminal-body">
@@ -587,16 +589,48 @@
         <span class="eyebrow">12-Step Pipeline</span>
         <h2>Built for real content repositories</h2>
         <p class="section-sub">
-          Install once with <code class="inline">npm install -D seoflow</code> and point it at your Markdown or MDX posts.
+          Install once with <code class="inline">npm install -D seoflow</code> and point it at your Markdown, MDX, Next.js, Hugo, Jekyll, Astro, or 11ty posts. Each step runs with dependency resolution, Brain Vault logging, and graceful degradation when API keys are absent.
         </p>
-        <div class="grid-2">
+        <div class="grid-3">
           <article class="card">
-            <h3>Content &amp; On-Page</h3>
-            <p>Automated frontmatter repair, internal link injection, section-aware image enrichment, NLP term weaving, BLUF summaries, and fact-checking.</p>
+            <h3>Intake &amp; Enrichment</h3>
+            <ul>
+              <li><strong>0. Keywords:</strong> Ahrefs / SEMrush / Ubersuggest MCP</li>
+              <li><strong>1. Meta:</strong> Schema, description, focusKeyword</li>
+              <li><strong>2. Links:</strong> Internal link injection from triggers</li>
+              <li><strong>3. Images:</strong> Pexels / Unsplash per H2 section</li>
+            </ul>
           </article>
           <article class="card">
-            <h3>Technical, GEO &amp; Learning</h3>
-            <p>Schema.org validation, PSI/CrUX &amp; canonical/hreflang checks, AI citation probes (ChatGPT/Gemini/Perplexity), and GSC delta learning.</p>
+            <h3>AI Audit &amp; Quality</h3>
+            <ul>
+              <li><strong>4. Neuron:</strong> NeuronWriter NLP target &amp; PAA</li>
+              <li><strong>5. Content:</strong> FAQ, thin-section expansion, NLP weaving</li>
+              <li><strong>6. Review:</strong> Score (1–10), quick wins, auto-fix</li>
+              <li><strong>7. Schema:</strong> 16 Schema.org types + validation</li>
+            </ul>
+          </article>
+          <article class="card">
+            <h3>Technical, FactCheck &amp; Report</h3>
+            <ul>
+              <li><strong>8. Quality:</strong> E-E-A-T signals &amp; readability</li>
+              <li><strong>9. Technical:</strong> Broken links, canonical, hreflang, PSI</li>
+              <li><strong>10. FactCheck:</strong> Claim verification via Search grounding</li>
+              <li><strong>11. Report:</strong> Health score, issues &amp; quick wins</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="grid-2" style="margin-top: 20px;">
+          <article class="card">
+            <h3>7 LLM Providers + Self-Learning GSC Priority</h3>
+            <p>Auto-fallback across <strong>Gemini 2.5 Flash</strong>, <strong>OpenRouter</strong>, <strong>Anthropic</strong>, <strong>OpenAI-compatible</strong> (LM Studio, vLLM, Ollama), <strong>Claude CLI</strong>, <strong>Codex CLI</strong>, and <strong>Gemini CLI</strong>.</p>
+            <p style="margin-bottom:0;">Reads live <strong>Google Search Console</strong> via ADC or CSV (English &amp; German), tracks position deltas, and re-ranks future runs on the highest-leverage posts. Includes <code class="inline">aiLimits</code> cost guardrails.</p>
+          </article>
+          <article class="card">
+            <h3>Live URL Audit Report Preview</h3>
+            <p>Run <code class="inline">npx seoflow audit https://example.com</code> with zero config or API keys to generate an actionable report in <code class="inline">.seoflow/reports/</code>.</p>
+            <img src="https://raw.githubusercontent.com/imsankz/seoflow/main/docs/screenshots/audit-report.png" alt="SeoFlow URL audit report showing health score, technical checks, and action plan" loading="lazy" style="width:100%; height:auto; border-radius:10px; border:1px solid var(--border); margin-top:8px;">
           </article>
         </div>
       </div>
@@ -625,14 +659,43 @@
 }</pre>
           </article>
           <article class="card">
-            <h3>MCP &amp; Scheduled Workflows</h3>
-            <p>Expose pipeline state, Brain Vault, schedules, and activity logs to any MCP client, and scaffold GitHub Actions cron jobs in one command.</p>
-            <pre class="code-block"># Start stdio MCP server
+            <h3>MCP, UI &amp; Scheduled Workflows</h3>
+            <p>Expose pipeline state, Brain Vault, schedules, and activity logs to any MCP client, launch the local workspace dashboard, and scaffold GitHub Actions cron jobs.</p>
+            <pre class="code-block"># Start stdio MCP server &amp; local Workspace UI
 npx seoflow mcp
+npx seoflow ui --port 4310
 
-# Scaffold .github/workflows/seoflow-cron.yml
+# Scaffold .github/workflows/seoflow-cron.yml &amp; triggers
 npx seoflow schedule init
-npx seoflow schedule add weekly-audit "0 6 * * 1" "npx seoflow audit --dry-run"</pre>
+npx seoflow triggers list
+npx seoflow approvals list</pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="flow-series">
+      <div class="container">
+        <span class="eyebrow">The *flow* Series</span>
+        <h2>Three zero-cost CLI tools that work together</h2>
+        <p class="section-sub">
+          All MIT-licensed, all npm-published, all built on free engines + your own AI agent: <strong>SeoFlow</strong> audits and improves your content → <strong>BacklinkFlow</strong> submits your product to directories that boost DR → <strong>SECflow</strong> keeps your repos clean while you ship.
+        </p>
+        <div class="grid-3">
+          <article class="card">
+            <h3>SECflow</h3>
+            <p>Security scanning for AI-driven repos — secrets detection, dependency checks, and custom rules.</p>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/imsankz/SECflow" target="_blank" rel="noopener noreferrer">View SECflow</a>
+          </article>
+          <article class="card dark">
+            <h3>SeoFlow</h3>
+            <p>AI-powered multi-agent SEO pipeline — audits, internal links, content gen, GEO citations, and GSC learning.</p>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/imsankz/seoflow">You are here</a>
+          </article>
+          <article class="card">
+            <h3>BacklinkFlow</h3>
+            <p>Backlink &amp; directory submission automation across 1,123 directories with Playwright at $0 SaaS cost.</p>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/imsankz/backlinkflow" target="_blank" rel="noopener noreferrer">View BacklinkFlow</a>
           </article>
         </div>
       </div>
@@ -669,6 +732,11 @@ npx seoflow schedule add weekly-audit "0 6 * * 1" "npx seoflow audit --dry-run"<
           cmd: "npx seoflow mcp",
           hint: "Stdio JSON-RPC 2.0 · Zero external dependencies",
           body: "$ npx seoflow mcp\n\nTools exposed:\n  • seoflow_status          • seoflow_list_agents\n  • seoflow_brain_read      • seoflow_activity_log\n  • seoflow_schedules_list  • seoflow_schedule_add"
+        },
+        ui: {
+          cmd: "npx seoflow ui --port 4310",
+          hint: "Live dashboard over .seoflow/data/ & approvals",
+          body: "$ npx seoflow ui --port 4310\n\n✓ Dashboard live at http://127.0.0.1:4310\n✓ Live activity feed + artifacts + reports\n✓ Approve or reject agent proposals in 1 click"
         },
         cron: {
           cmd: "npx seoflow schedule init",
