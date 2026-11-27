@@ -23,7 +23,10 @@
  *   seoflow vault                      Vault summary
  *   seoflow validate                   Check config + environment
  *   seoflow extensions [install|status]  Manage optional extensions
- *   seoflow --help                     Show help
+ *   seoflow mcp                          Start stdio MCP server
+ *   seoflow schedule [init|list|add|rm]  Manage 24/7 scheduled workflows
+ *   seoflow agent [list|run <id>]        List or run specialist agents
+ *   seoflow --help                       Show help
  */
 
 const [node, script, command, ...rest] = process.argv;
@@ -57,6 +60,9 @@ const HELP = `
     extensions           List supported optional extensions
     extensions install <id>  Install an optional extension
     extensions status    Show installed extension state
+    mcp                  Start zero-dependency stdio MCP server
+    schedule [init|list] Manage 24/7 scheduled workflows & GitHub cron
+    agent [list|run]     List or run specialist SEO agents
 
   FLAGS (audit, generate, publish)
     --slug <slug>        Process only this post
@@ -119,6 +125,25 @@ async function main() {
     return;
   }
 
+  // mcp: start stdio MCP server
+  if (command === 'mcp') {
+    const { startMcpServer } = await import('../lib/mcp/server');
+    startMcpServer();
+    return;
+  }
+
+  // schedule: manage 24/7 scheduled workflows
+  if (command === 'schedule') {
+    await runSchedule(rest);
+    return;
+  }
+
+  // agent: list or execute specialist agents
+  if (command === 'agent') {
+    await runAgentCli(rest);
+    return;
+  }
+
   // Everything else → forward to run.ts.
   // run.ts reads process.argv and expects the verb as argv[2].
   if (RUN_TS_VERBS.has(command) || command.startsWith('--')) {
@@ -169,6 +194,75 @@ async function runExtensions(args: string[]) {
   console.log('\nInstalled state:');
   for (const line of formatExtensionStatus(process.cwd())) {
     console.log(line);
+  }
+}
+
+async function runSchedule(args: string[]) {
+  const { initSchedules, loadSchedules, addSchedule, removeSchedule } = await import('../lib/scheduler');
+  const sub = args[0] || 'list';
+
+  if (sub === 'init') {
+    const res = initSchedules(process.cwd());
+    console.log(`Initialized schedules: ${res.schedulesPath}`);
+    console.log(`GitHub cron workflow: ${res.workflowPath}`);
+    return;
+  }
+
+  if (sub === 'add') {
+    const id = args[1];
+    const cron = args[2] || '0 6 * * 1';
+    const cmd = args.slice(3).join(' ') || 'npx seoflow audit --dry-run';
+    if (!id) {
+      console.error('Usage: seoflow schedule add <id> "<cron>" "<command>"');
+      process.exit(1);
+    }
+    const job = addSchedule({ id, name: id, cron, command: cmd, enabled: true }, process.cwd());
+    console.log(`Added schedule ${job.id} (${job.cron}): ${job.command}`);
+    return;
+  }
+
+  if (sub === 'remove' || sub === 'rm') {
+    const id = args[1];
+    if (!id) {
+      console.error('Usage: seoflow schedule remove <id>');
+      process.exit(1);
+    }
+    const removed = removeSchedule(id, process.cwd());
+    console.log(removed ? `Removed schedule ${id}` : `Schedule not found: ${id}`);
+    return;
+  }
+
+  const jobs = loadSchedules(process.cwd());
+  if (jobs.length === 0) {
+    console.log('No scheduled jobs configured. Run `seoflow schedule init` to scaffold defaults.');
+    return;
+  }
+  for (const j of jobs) {
+    console.log(`- ${j.id} [${j.enabled ? 'enabled' : 'disabled'}] (${j.cron}): ${j.command}`);
+  }
+}
+
+async function runAgentCli(args: string[]) {
+  const { listAvailableAgents, runAgent } = await import('../lib/agents');
+  const sub = args[0] || 'list';
+
+  if (sub === 'run') {
+    const agentId = args[1];
+    if (!agentId) {
+      console.error('Usage: seoflow agent run <agentId> [goal]');
+      process.exit(1);
+    }
+    const goal = args.slice(2).join(' ') || `Run ${agentId} audit`;
+    const result = await runAgent({ agentId, goal }, process.cwd());
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.success) process.exit(1);
+    return;
+  }
+
+  const agents = listAvailableAgents(process.cwd());
+  console.log(`Available specialist agents (${agents.length}):`);
+  for (const a of agents) {
+    console.log(`- ${a.id}: ${a.description || a.name}`);
   }
 }
 

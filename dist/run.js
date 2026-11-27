@@ -4053,15 +4053,15 @@ async function generateClusterPlan(seedKeyword) {
   return plan;
 }
 function saveClusterPlan(plan, dir) {
-  const fs28 = __require("fs");
-  const path29 = __require("path");
-  if (!fs28.existsSync(dir)) {
-    fs28.mkdirSync(dir, { recursive: true });
+  const fs31 = __require("fs");
+  const path32 = __require("path");
+  if (!fs31.existsSync(dir)) {
+    fs31.mkdirSync(dir, { recursive: true });
   }
-  const jsonPath = path29.join(dir, "cluster-plan.json");
-  fs28.writeFileSync(jsonPath, JSON.stringify(plan, null, 2));
-  const mdPath = path29.join(dir, "cluster-plan.md");
-  fs28.writeFileSync(mdPath, clusterPlanToMarkdown(plan));
+  const jsonPath = path32.join(dir, "cluster-plan.json");
+  fs31.writeFileSync(jsonPath, JSON.stringify(plan, null, 2));
+  const mdPath = path32.join(dir, "cluster-plan.md");
+  fs31.writeFileSync(mdPath, clusterPlanToMarkdown(plan));
   console.log(`\u2705 Cluster plan saved to ${dir}`);
 }
 function clusterPlanToMarkdown(plan) {
@@ -4342,16 +4342,16 @@ async function generateContentBrief(keyword) {
   return brief;
 }
 function saveContentBrief(brief, dir = "content-briefs") {
-  const fs28 = __require("fs");
-  const path29 = __require("path");
-  if (!fs28.existsSync(dir)) {
-    fs28.mkdirSync(dir, { recursive: true });
+  const fs31 = __require("fs");
+  const path32 = __require("path");
+  if (!fs31.existsSync(dir)) {
+    fs31.mkdirSync(dir, { recursive: true });
   }
   const slug = brief.primaryKeyword.toLowerCase().replace(/\s+/g, "-");
-  const mdPath = path29.join(dir, `${slug}-brief.md`);
-  fs28.writeFileSync(mdPath, contentBriefToMarkdown(brief));
-  const jsonPath = path29.join(dir, `${slug}-brief.json`);
-  fs28.writeFileSync(jsonPath, JSON.stringify(brief, null, 2));
+  const mdPath = path32.join(dir, `${slug}-brief.md`);
+  fs31.writeFileSync(mdPath, contentBriefToMarkdown(brief));
+  const jsonPath = path32.join(dir, `${slug}-brief.json`);
+  fs31.writeFileSync(jsonPath, JSON.stringify(brief, null, 2));
   console.log(`\u2705 Content brief saved to ${dir}`);
 }
 function contentBriefToMarkdown(brief) {
@@ -5634,6 +5634,436 @@ var init_extensions = __esm({
   }
 });
 
+// lib/agents/types.ts
+var init_types2 = __esm({
+  "lib/agents/types.ts"() {
+    "use strict";
+  }
+});
+
+// lib/agents/policy.ts
+import fs22 from "node:fs";
+import path22 from "node:path";
+function nextActivityId() {
+  _activityCounter++;
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `act-${ts}-${rand}-${_activityCounter}`;
+}
+function isCapabilityLevel(value) {
+  return value === "read" || value === "propose" || value === "mutate" || value === "publish";
+}
+function checkCapability(agentId, required, policy) {
+  const effectivePolicy = policy ?? DEFAULT_POLICY;
+  const agentRule = effectivePolicy.agents?.[agentId];
+  const granted = isCapabilityLevel(agentRule?.level) ? agentRule.level : isCapabilityLevel(effectivePolicy.defaultLevel) ? effectivePolicy.defaultLevel : "read";
+  const allowed = CAPABILITY_RANK[granted] >= CAPABILITY_RANK[required];
+  if (allowed) {
+    return { allowed: true, granted };
+  }
+  return {
+    allowed: false,
+    granted,
+    reason: `Policy denied "${agentId}": requires "${required}" capability, but only "${granted}" is granted.`
+  };
+}
+function loadPolicyFromConfig(cwd) {
+  const baseDir = cwd ?? process.cwd();
+  const configPath = path22.join(baseDir, "seoflow.config.json");
+  if (!fs22.existsSync(configPath)) {
+    return { ...DEFAULT_POLICY };
+  }
+  try {
+    const raw = JSON.parse(fs22.readFileSync(configPath, "utf-8"));
+    const perms = raw?.permissions;
+    if (!perms || typeof perms !== "object") {
+      return { ...DEFAULT_POLICY };
+    }
+    return {
+      defaultLevel: isCapabilityLevel(perms.defaultLevel) ? perms.defaultLevel : "read",
+      allowedComms: typeof perms.allowedComms === "boolean" ? perms.allowedComms : false,
+      agents: perms.agents && typeof perms.agents === "object" ? perms.agents : void 0
+    };
+  } catch {
+    return { ...DEFAULT_POLICY };
+  }
+}
+function getActivityLogPath(cwd) {
+  const baseDir = cwd ?? process.cwd();
+  return path22.join(baseDir, ".seoflow", "data", "agent-activity.jsonl");
+}
+function recordActivity(entry, cwd) {
+  const fullEntry = {
+    id: nextActivityId(),
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    ...entry
+  };
+  const logPath = getActivityLogPath(cwd);
+  fs22.mkdirSync(path22.dirname(logPath), { recursive: true });
+  fs22.appendFileSync(logPath, `${JSON.stringify(fullEntry)}
+`, "utf-8");
+  return fullEntry;
+}
+var CAPABILITY_RANK, DEFAULT_POLICY, _activityCounter;
+var init_policy = __esm({
+  "lib/agents/policy.ts"() {
+    "use strict";
+    CAPABILITY_RANK = {
+      read: 0,
+      propose: 1,
+      mutate: 2,
+      publish: 3
+    };
+    DEFAULT_POLICY = {
+      defaultLevel: "read",
+      allowedComms: false
+    };
+    _activityCounter = 0;
+  }
+});
+
+// lib/agents/artifacts.ts
+import fs23 from "node:fs";
+import path23 from "node:path";
+function nextArtifactId() {
+  _artifactCounter++;
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `art-${ts}-${rand}-${_artifactCounter}`;
+}
+function sanitizeSegment(segment) {
+  return segment.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+function getArtifactsRoot(cwd) {
+  const baseDir = cwd ?? process.cwd();
+  return path23.join(baseDir, ".seoflow", "data", "artifacts");
+}
+function emitArtifact(input, cwd) {
+  const artifact = {
+    id: nextArtifactId(),
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    ...input
+  };
+  const runDir = path23.join(getArtifactsRoot(cwd), sanitizeSegment(input.runId));
+  fs23.mkdirSync(runDir, { recursive: true });
+  const filePath = path23.join(runDir, `${sanitizeSegment(artifact.id)}.json`);
+  fs23.writeFileSync(filePath, JSON.stringify(artifact, null, 2), "utf-8");
+  return artifact;
+}
+function readArtifactsFromDir(dirPath) {
+  if (!fs23.existsSync(dirPath)) return [];
+  const artifacts = [];
+  for (const file of fs23.readdirSync(dirPath)) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const parsed = JSON.parse(fs23.readFileSync(path23.join(dirPath, file), "utf-8"));
+      artifacts.push(parsed);
+    } catch {
+    }
+  }
+  return artifacts;
+}
+function readArtifactsForRun(runId, cwd) {
+  const runDir = path23.join(getArtifactsRoot(cwd), sanitizeSegment(runId));
+  return readArtifactsFromDir(runDir).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+var _artifactCounter;
+var init_artifacts = __esm({
+  "lib/agents/artifacts.ts"() {
+    "use strict";
+    _artifactCounter = 0;
+  }
+});
+
+// lib/agents/runner.ts
+import fs24 from "node:fs";
+import path24 from "node:path";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
+function getPackageAgentsDir() {
+  const thisFile = fileURLToPath3(import.meta.url);
+  return path24.resolve(path24.dirname(thisFile), "..", "..", "agents");
+}
+function getAgentSearchDirs(cwd) {
+  const baseDir = cwd ?? process.cwd();
+  const candidates = [
+    path24.join(baseDir, ".seoflow", "agents"),
+    path24.join(baseDir, "agents"),
+    getPackageAgentsDir()
+  ];
+  return Array.from(new Set(candidates));
+}
+function parseAgentMarkdown(filePath, fallbackId) {
+  const raw = fs24.readFileSync(filePath, "utf-8");
+  let name = fallbackId;
+  let description = "";
+  let body = raw;
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (fmMatch) {
+    const frontmatter = fmMatch[1];
+    body = fmMatch[2].trim();
+    for (const line of frontmatter.split(/\r?\n/)) {
+      const nameMatch = line.match(/^name:\s*(.+)$/);
+      if (nameMatch) {
+        name = nameMatch[1].trim().replace(/^['"]|['"]$/g, "");
+      }
+      const descMatch = line.match(/^description:\s*(.+)$/);
+      if (descMatch) {
+        description = descMatch[1].trim().replace(/^['"]|['"]$/g, "");
+      }
+    }
+  } else {
+    const titleMatch = raw.match(/^#\s+(.+)$/m);
+    if (titleMatch) {
+      name = titleMatch[1].trim();
+    }
+  }
+  return { name, description, body };
+}
+function findAgentFile(agentId, cwd) {
+  const filename = agentId.endsWith(".md") ? agentId : `${agentId}.md`;
+  for (const dir of getAgentSearchDirs(cwd)) {
+    const candidate = path24.join(dir, filename);
+    if (fs24.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+function extractStructuredResponse(text) {
+  const jsonFence = text.match(/```json\s*([\s\S]*?)```/i);
+  if (jsonFence) {
+    try {
+      const parsed = JSON.parse(jsonFence[1].trim());
+      const summary = typeof parsed.summary === "string" ? parsed.summary : text.slice(0, 240);
+      const proposals2 = Array.isArray(parsed.proposals) ? parsed.proposals.filter((p) => typeof p === "string") : [];
+      return { summary, proposals: proposals2, data: parsed };
+    } catch {
+    }
+  }
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const proposals = lines.filter((l) => /^[-*]\s+/.test(l)).map((l) => l.replace(/^[-*]\s+/, "")).slice(0, 10);
+  return {
+    summary: lines[0] ?? text.slice(0, 240),
+    proposals,
+    data: null
+  };
+}
+async function runAgent(options, cwd) {
+  const baseDir = cwd ?? process.cwd();
+  const requiredCapability = options.requiredCapability ?? "read";
+  const policy = options.policy ?? loadPolicyFromConfig(baseDir);
+  const check = checkCapability(options.agentId, requiredCapability, policy);
+  if (!check.allowed) {
+    recordActivity(
+      {
+        agentId: options.agentId,
+        action: "run",
+        capability: requiredCapability,
+        allowed: false,
+        slug: options.slug,
+        detail: check.reason
+      },
+      baseDir
+    );
+    return {
+      agentId: options.agentId,
+      success: false,
+      summary: check.reason ?? "Blocked by capability policy",
+      proposals: [],
+      artifacts: [],
+      blockedByPolicy: check.reason
+    };
+  }
+  if (options.dryRun) {
+    recordActivity(
+      {
+        agentId: options.agentId,
+        action: "dry-run",
+        capability: requiredCapability,
+        allowed: true,
+        slug: options.slug,
+        detail: options.goal
+      },
+      baseDir
+    );
+    return {
+      agentId: options.agentId,
+      success: true,
+      summary: `[dry-run] Would run agent "${options.agentId}" with "${requiredCapability}" capability.`,
+      proposals: [],
+      artifacts: []
+    };
+  }
+  const agentFile = findAgentFile(options.agentId, baseDir);
+  if (!agentFile) {
+    const err = `Agent definition not found for "${options.agentId}".`;
+    recordActivity(
+      {
+        agentId: options.agentId,
+        action: "run",
+        capability: requiredCapability,
+        allowed: true,
+        slug: options.slug,
+        detail: err
+      },
+      baseDir
+    );
+    return {
+      agentId: options.agentId,
+      success: false,
+      summary: err,
+      proposals: [],
+      artifacts: [],
+      error: err
+    };
+  }
+  const parsedAgent = parseAgentMarkdown(agentFile, options.agentId);
+  const upstreamArtifacts = options.runId ? readArtifactsForRun(options.runId, baseDir) : [];
+  let provider;
+  try {
+    provider = await selectProvider();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    recordActivity(
+      {
+        agentId: options.agentId,
+        action: "run:skipped",
+        capability: requiredCapability,
+        allowed: true,
+        slug: options.slug,
+        detail: `No AI provider available: ${msg}`
+      },
+      baseDir
+    );
+    return {
+      agentId: options.agentId,
+      success: false,
+      summary: `Skipped "${options.agentId}": no AI provider configured.`,
+      proposals: [],
+      artifacts: [],
+      error: msg
+    };
+  }
+  const contextLines = [`Goal: ${options.goal}`];
+  if (options.slug) contextLines.push(`Target slug: ${options.slug}`);
+  contextLines.push(`Granted capability: ${check.granted}`);
+  if (upstreamArtifacts.length > 0) {
+    contextLines.push("", "Upstream artifacts:");
+    for (const art of upstreamArtifacts) {
+      contextLines.push(`- [${art.fromAgent}] (${art.kind}): ${art.summary}`);
+    }
+  }
+  try {
+    const chatResult = await provider.chat({
+      tier: "synthesis",
+      systemPrompt: parsedAgent.body,
+      messages: [{ role: "user", content: contextLines.join("\n") }]
+    });
+    if (!chatResult || !chatResult.text) {
+      const err = `Provider "${provider.name}" returned an empty response.`;
+      recordActivity(
+        {
+          agentId: options.agentId,
+          action: "run:failed",
+          capability: requiredCapability,
+          allowed: true,
+          slug: options.slug,
+          detail: err
+        },
+        baseDir
+      );
+      return {
+        agentId: options.agentId,
+        success: false,
+        summary: err,
+        proposals: [],
+        artifacts: [],
+        provider: provider.id,
+        error: err
+      };
+    }
+    const extracted = extractStructuredResponse(chatResult.text);
+    const artifacts = [];
+    if (options.runId || extracted.data) {
+      const artifact = emitArtifact(
+        {
+          runId: options.runId ?? "ad-hoc",
+          fromAgent: options.agentId,
+          kind: "agent-output",
+          slug: options.slug,
+          summary: extracted.summary,
+          data: extracted.data ?? {
+            proposals: extracted.proposals,
+            text: chatResult.text
+          }
+        },
+        baseDir
+      );
+      artifacts.push(artifact);
+    }
+    recordActivity(
+      {
+        agentId: options.agentId,
+        action: "run:succeeded",
+        capability: requiredCapability,
+        allowed: true,
+        slug: options.slug,
+        detail: extracted.summary
+      },
+      baseDir
+    );
+    return {
+      agentId: options.agentId,
+      success: true,
+      summary: extracted.summary,
+      proposals: extracted.proposals,
+      artifacts,
+      provider: provider.id
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    recordActivity(
+      {
+        agentId: options.agentId,
+        action: "run:error",
+        capability: requiredCapability,
+        allowed: true,
+        slug: options.slug,
+        detail: msg
+      },
+      baseDir
+    );
+    return {
+      agentId: options.agentId,
+      success: false,
+      summary: `Agent "${options.agentId}" failed: ${msg}`,
+      proposals: [],
+      artifacts: [],
+      provider: provider.id,
+      error: msg
+    };
+  }
+}
+var init_runner = __esm({
+  "lib/agents/runner.ts"() {
+    "use strict";
+    init_providers();
+    init_artifacts();
+    init_policy();
+  }
+});
+
+// lib/agents/index.ts
+var init_agents = __esm({
+  "lib/agents/index.ts"() {
+    "use strict";
+    init_types2();
+    init_policy();
+    init_artifacts();
+    init_runner();
+  }
+});
+
 // lib/orchestrator/types.ts
 function generateId() {
   _idCounter++;
@@ -5642,7 +6072,7 @@ function generateId() {
   return `${ts}-${rand}-${_idCounter}`;
 }
 var _idCounter, ALL_STEPS;
-var init_types2 = __esm({
+var init_types3 = __esm({
   "lib/orchestrator/types.ts"() {
     "use strict";
     _idCounter = 0;
@@ -5677,14 +6107,15 @@ var orchestrator_exports = {};
 __export(orchestrator_exports, {
   createAssignment: () => createAssignment,
   printPipelineStatus: () => printPipelineStatus,
+  registerAgentStepRunner: () => registerAgentStepRunner,
   registerStepRunner: () => registerStepRunner,
   runPipeline: () => runPipeline
 });
-import fs22 from "node:fs";
-import path22 from "node:path";
+import fs25 from "node:fs";
+import path25 from "node:path";
 function loadState() {
   const p = STATE_PATH();
-  if (!fs22.existsSync(p)) {
+  if (!fs25.existsSync(p)) {
     return {
       version: 1,
       lastUpdated: (/* @__PURE__ */ new Date()).toISOString(),
@@ -5694,7 +6125,7 @@ function loadState() {
     };
   }
   try {
-    return JSON.parse(fs22.readFileSync(p, "utf-8"));
+    return JSON.parse(fs25.readFileSync(p, "utf-8"));
   } catch {
     return {
       version: 1,
@@ -5707,10 +6138,10 @@ function loadState() {
 }
 function saveState(state) {
   const p = STATE_PATH();
-  const dir = path22.dirname(p);
-  if (!fs22.existsSync(dir)) fs22.mkdirSync(dir, { recursive: true });
+  const dir = path25.dirname(p);
+  if (!fs25.existsSync(dir)) fs25.mkdirSync(dir, { recursive: true });
   state.lastUpdated = (/* @__PURE__ */ new Date()).toISOString();
-  fs22.writeFileSync(p, JSON.stringify(state, null, 2));
+  fs25.writeFileSync(p, JSON.stringify(state, null, 2));
 }
 function createAssignment(slug, step) {
   return {
@@ -5756,6 +6187,9 @@ function getPhaseSteps(phase) {
 function registerStepRunner(stepId, runner) {
   stepRunners.set(stepId, runner);
 }
+function registerAgentStepRunner(runner) {
+  customAgentStepRunner = runner;
+}
 function isPhaseComplete(state, phase) {
   const phaseSteps = getPhaseSteps(phase);
   return phaseSteps.every((step) => {
@@ -5775,6 +6209,7 @@ async function runPipeline(slugs, dryRun = false) {
   const errors = [];
   const resolvedSteps = resolveDependencyOrder();
   const started = Date.now();
+  const runId = generateId();
   appendLog({
     type: "run",
     summary: `Pipeline started for ${slugs.length} post(s)`,
@@ -5810,7 +6245,7 @@ async function runPipeline(slugs, dryRun = false) {
         continue;
       }
       const runner = stepRunners.get(step.id);
-      if (!runner) {
+      if (!runner && !step.agentId) {
         updateAssignment(state, assignment.id, { status: "failed", error: "No runner registered" });
         totalFailed++;
         errors.push(`${step.name} on ${slug}: no runner registered`);
@@ -5820,7 +6255,30 @@ async function runPipeline(slugs, dryRun = false) {
       updateAssignment(state, assignment.id, { status: "running", startedAt: (/* @__PURE__ */ new Date()).toISOString() });
       try {
         console.log(`  \u{1F4DD} ${step.name} on ${slug}...`);
-        const result = await runner(slug);
+        let result;
+        if (runner) {
+          result = await runner(slug);
+        } else {
+          const agentRunner = customAgentStepRunner ?? ((s, sl, rId) => runAgent({
+            agentId: s.agentId,
+            goal: `Execute pipeline step "${s.name}" (${s.id}) for "${sl}"`,
+            slug: sl,
+            runId: rId,
+            requiredCapability: s.requiredCapability ?? "read",
+            policy: loadPolicyFromConfig()
+          }));
+          const agentResult = await agentRunner(step, slug, runId);
+          result = {
+            success: agentResult.success,
+            changes: agentResult.proposals,
+            data: {
+              summary: agentResult.summary,
+              provider: agentResult.provider,
+              artifacts: agentResult.artifacts.map((a) => a.id)
+            },
+            error: agentResult.blockedByPolicy ?? agentResult.error
+          };
+        }
         if (result.success) {
           const changeCount = result.changes?.length || 0;
           updateAssignment(state, assignment.id, {
@@ -5834,9 +6292,9 @@ async function runPipeline(slugs, dryRun = false) {
           totalChanges += changeCount;
           appendLog({ type: "change", summary: `${step.name}: ${changeCount} changes on ${slug}`, slug, step: step.id, changeCount });
           if (result.data) {
-            const sidecarPath = path22.join(process.cwd(), ".seoflow", "data", `${slug}-${step.id}.data.json`);
-            fs22.mkdirSync(path22.dirname(sidecarPath), { recursive: true });
-            fs22.writeFileSync(sidecarPath, JSON.stringify(result.data, null, 2));
+            const sidecarPath = path25.join(process.cwd(), ".seoflow", "data", `${slug}-${step.id}.data.json`);
+            fs25.mkdirSync(path25.dirname(sidecarPath), { recursive: true });
+            fs25.writeFileSync(sidecarPath, JSON.stringify(result.data, null, 2));
           }
         } else {
           updateAssignment(state, assignment.id, {
@@ -5919,15 +6377,17 @@ function printPipelineStatus() {
     }
   }
 }
-var STATE_PATH, stepRunners;
+var STATE_PATH, stepRunners, customAgentStepRunner;
 var init_orchestrator = __esm({
   "lib/orchestrator/index.ts"() {
     "use strict";
+    init_agents();
     init_brain();
     init_degradation();
-    init_types2();
-    STATE_PATH = () => path22.join(process.cwd(), ".seoflow", "data", "pipeline-state.json");
+    init_types3();
+    STATE_PATH = () => path25.join(process.cwd(), ".seoflow", "data", "pipeline-state.json");
     stepRunners = /* @__PURE__ */ new Map();
+    customAgentStepRunner = null;
   }
 });
 
@@ -6102,29 +6562,29 @@ var init_imagekit_client = __esm({
 });
 
 // lib/ubersuggest-client.ts
-import fs23 from "fs";
-import path23 from "path";
+import fs26 from "fs";
+import path26 from "path";
 function cachePath() {
   return loadConfig().keywordCachePath;
 }
 function loadCache() {
   try {
     const p = cachePath();
-    if (fs23.existsSync(p)) {
-      return JSON.parse(fs23.readFileSync(p, "utf8"));
+    if (fs26.existsSync(p)) {
+      return JSON.parse(fs26.readFileSync(p, "utf8"));
     }
   } catch {
   }
   return [];
 }
 function saveCache(cache) {
-  fs23.writeFileSync(cachePath(), JSON.stringify(cache, null, 2));
+  fs26.writeFileSync(cachePath(), JSON.stringify(cache, null, 2));
 }
 function findRoot3() {
   let dir = process.cwd();
   for (let i = 0; i < 10; i++) {
-    if (fs23.existsSync(path23.join(dir, "seoflow.config.json"))) return dir;
-    const p = path23.dirname(dir);
+    if (fs26.existsSync(path26.join(dir, "seoflow.config.json"))) return dir;
+    const p = path26.dirname(dir);
     if (p === dir) break;
     dir = p;
   }
@@ -7114,7 +7574,7 @@ var init_schema = __esm({
 
 // lib/technical/psi.ts
 import { spawnSync as spawnSync4 } from "child_process";
-import path24 from "path";
+import path27 from "path";
 function getPSIInstance(apiKey) {
   if (!psiInstance) {
     psiInstance = new PageSpeedInsights(apiKey);
@@ -7123,7 +7583,7 @@ function getPSIInstance(apiKey) {
 }
 function validateUrl(url) {
   try {
-    const scriptPath = path24.join(process.cwd(), "python", "url_safety.py");
+    const scriptPath = path27.join(process.cwd(), "python", "url_safety.py");
     const result = spawnSync4(PythonManager.getPythonPath(), [scriptPath, "--url", url], {
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"]
@@ -8414,8 +8874,8 @@ var init_effort_score2 = __esm({
 });
 
 // lib/reports/pdf-generator.ts
-import path25 from "path";
-import fs24 from "fs";
+import path28 from "path";
+import fs27 from "fs";
 var PDFGenerator;
 var init_pdf_generator = __esm({
   "lib/reports/pdf-generator.ts"() {
@@ -8426,12 +8886,12 @@ var init_pdf_generator = __esm({
        * Generates a PDF report using the Claude SEO report generator
        */
       static generate(data, outputPath) {
-        const outputDir = path25.dirname(outputPath);
-        if (!fs24.existsSync(outputDir)) {
-          fs24.mkdirSync(outputDir, { recursive: true });
+        const outputDir = path28.dirname(outputPath);
+        if (!fs27.existsSync(outputDir)) {
+          fs27.mkdirSync(outputDir, { recursive: true });
         }
-        const tempDataPath = path25.join(outputDir, `temp-report-data-${Date.now()}.json`);
-        fs24.writeFileSync(tempDataPath, JSON.stringify(data.data, null, 2));
+        const tempDataPath = path28.join(outputDir, `temp-report-data-${Date.now()}.json`);
+        fs27.writeFileSync(tempDataPath, JSON.stringify(data.data, null, 2));
         try {
           if (!PythonManager.isPythonAvailable()) {
             throw new Error("Python not available - install Python 3.10+");
@@ -8461,7 +8921,7 @@ var init_pdf_generator = __esm({
             timeout: 12e4
             // 2 minutes
           });
-          if (result.code === 0 && fs24.existsSync(outputPath)) {
+          if (result.code === 0 && fs27.existsSync(outputPath)) {
             console.log(`PDF report generated successfully: ${outputPath}`);
             return outputPath;
           } else {
@@ -8472,8 +8932,8 @@ var init_pdf_generator = __esm({
           console.error("PDF generation error:", error);
           throw new Error(`PDF generation failed: ${error}`);
         } finally {
-          if (fs24.existsSync(tempDataPath)) {
-            fs24.unlinkSync(tempDataPath);
+          if (fs27.existsSync(tempDataPath)) {
+            fs27.unlinkSync(tempDataPath);
           }
         }
       }
@@ -8513,8 +8973,8 @@ var init_pdf_generator = __esm({
 
 // lib/reports/reports.ts
 import { spawnSync as spawnSync5 } from "child_process";
-import path26 from "path";
-import fs25 from "fs";
+import path29 from "path";
+import fs28 from "fs";
 var ReportGenerator;
 var init_reports = __esm({
   "lib/reports/reports.ts"() {
@@ -8535,10 +8995,10 @@ var init_reports = __esm({
           outputDir = "reports",
           filename = `seoflow-report-${Date.now()}.${format}`
         } = options;
-        if (!fs25.existsSync(outputDir)) {
-          fs25.mkdirSync(outputDir, { recursive: true });
+        if (!fs28.existsSync(outputDir)) {
+          fs28.mkdirSync(outputDir, { recursive: true });
         }
-        const outputPath = path26.join(outputDir, filename);
+        const outputPath = path29.join(outputDir, filename);
         try {
           if (format === "pdf") {
             return PDFGenerator.generateSimpleReport(data, new URL(data.url).hostname, outputPath);
@@ -8548,7 +9008,7 @@ var init_reports = __esm({
             if (result.error || result.status !== 0 && result.status !== null) {
               throw new Error(result.stderr || result.error?.message || `google_report exited with status ${result.status}`);
             }
-            if (fs25.existsSync(outputPath)) {
+            if (fs28.existsSync(outputPath)) {
               console.log(`\u2705 Report generated: ${outputPath}`);
               return outputPath;
             } else {
@@ -8569,7 +9029,7 @@ var init_reports = __esm({
        */
       static buildArgs(data, format, includeTechnical, includeContent, includeSchema, includeBacklinks, outputPath) {
         const args = [
-          path26.join(process.cwd(), "python", "google_report.py"),
+          path29.join(process.cwd(), "python", "google_report.py"),
           "--url",
           data.url,
           "--score",
@@ -8611,7 +9071,7 @@ var init_reports = __esm({
           version: "1.0",
           data
         };
-        fs25.writeFileSync(outputPath, JSON.stringify(report, null, 2));
+        fs28.writeFileSync(outputPath, JSON.stringify(report, null, 2));
         console.log(`\u2705 Fallback report generated: ${outputPath}`);
         return outputPath;
       }
@@ -8899,8 +9359,8 @@ __export(steps_exports, {
   stepKeywordResearch: () => stepKeywordResearch,
   stepNeuronWriter: () => stepNeuronWriter
 });
-import fs26 from "fs";
-import path27 from "node:path";
+import fs29 from "fs";
+import path30 from "node:path";
 function sanitizeLog2(s) {
   return String(s ?? "").replace(/[\r\n]/g, " ");
 }
@@ -9037,18 +9497,18 @@ function stepInjectReciprocalLinks(input, opts = {}) {
   const mySlug = input.slug;
   const myTags = (input.frontmatter.tags || []).map((t) => String(t).toLowerCase());
   const myTitle = input.frontmatter.title || mySlug;
-  if (myTags.length === 0 || !fs26.existsSync(postsDir)) {
+  if (myTags.length === 0 || !fs29.existsSync(postsDir)) {
     return { content: input.content, frontmatter: input.frontmatter, changes };
   }
-  const candidateFiles = fs26.readdirSync(postsDir).filter((f) => (f.endsWith(".mdx") || f.endsWith(".md")) && f.replace(/\.mdx?$/, "") !== mySlug);
+  const candidateFiles = fs29.readdirSync(postsDir).filter((f) => (f.endsWith(".mdx") || f.endsWith(".md")) && f.replace(/\.mdx?$/, "") !== mySlug);
   let edited = 0;
   for (const file of candidateFiles) {
     if (edited >= maxEdits) break;
-    const filePath = path27.join(postsDir, file);
+    const filePath = path30.join(postsDir, file);
     const otherSlug = file.replace(/\.mdx?$/, "");
     let raw;
     try {
-      raw = fs26.readFileSync(filePath, "utf8");
+      raw = fs29.readFileSync(filePath, "utf8");
     } catch {
       continue;
     }
@@ -9076,7 +9536,7 @@ ${linkLine}
     if (!opts.dryRun) {
       const updatedFm = otherFm.lastModified ? { ...otherFm, lastModified: (/* @__PURE__ */ new Date()).toISOString().split("T")[0] } : otherFm;
       const newRaw = buildFrontmatterBlock(updatedFm) + newContent;
-      fs26.writeFileSync(filePath, newRaw, "utf8");
+      fs29.writeFileSync(filePath, newRaw, "utf8");
     }
     changes.push(`Reciprocal link: added "${myTitle}" to ${otherSlug} Related Guides`);
     edited++;
@@ -9550,7 +10010,7 @@ async function processPost(slug, filePath, gscPages, auditLog, opts) {
   }
   console.log(`
   \u{1F4C4} ${sanitizeLog2(slug)}`);
-  const raw = fs26.readFileSync(filePath, "utf8");
+  const raw = fs29.readFileSync(filePath, "utf8");
   const parsed = parseMdx(raw);
   const originalKeys = new Set(Object.keys(parsed.frontmatter));
   const strictFm = loadConfig().frontmatter?.allowNewKeys === false;
@@ -9715,7 +10175,7 @@ async function processPost(slug, filePath, gscPages, auditLog, opts) {
         Object.assign(writeFm, state.frontmatter);
       }
       const newRaw = buildFrontmatterBlock(writeFm) + state.content;
-      fs26.writeFileSync(filePath, newRaw, "utf8");
+      fs29.writeFileSync(filePath, newRaw, "utf8");
     }
     console.log(`     ${dryRun ? "[DRY RUN] Would apply" : "\u2705 Written"} (${allChanges.length} changes)`);
     for (const c of allChanges) console.log(`       \u2022 ${c}`);
@@ -9750,20 +10210,20 @@ async function processPost(slug, filePath, gscPages, auditLog, opts) {
 }
 function loadPost(slug) {
   const postsDir = getPostsDir();
-  const filePath = path27.join(postsDir, `${slug}.mdx`);
+  const filePath = path30.join(postsDir, `${slug}.mdx`);
   if (!filePath.endsWith(".mdx") && !filePath.endsWith(".md")) {
-    const mdxPath = path27.join(postsDir, `${slug}.mdx`);
-    const mdPath = path27.join(postsDir, `${slug}.md`);
-    if (fs26.existsSync(mdxPath)) return readPostFile(mdxPath);
-    if (fs26.existsSync(mdPath)) return readPostFile(mdPath);
+    const mdxPath = path30.join(postsDir, `${slug}.mdx`);
+    const mdPath = path30.join(postsDir, `${slug}.md`);
+    if (fs29.existsSync(mdxPath)) return readPostFile(mdxPath);
+    if (fs29.existsSync(mdPath)) return readPostFile(mdPath);
     return null;
   }
-  return fs26.existsSync(filePath) ? readPostFile(filePath) : null;
+  return fs29.existsSync(filePath) ? readPostFile(filePath) : null;
 }
 function readPostFile(filePath) {
-  const raw = fs26.readFileSync(filePath, "utf-8");
+  const raw = fs29.readFileSync(filePath, "utf-8");
   const { frontmatter, content } = parseMdx(raw);
-  if (!frontmatter.slug) frontmatter.slug = path27.basename(filePath, path27.extname(filePath));
+  if (!frontmatter.slug) frontmatter.slug = path30.basename(filePath, path30.extname(filePath));
   return { filePath, content, frontmatter };
 }
 function registerAllStepRunners() {
@@ -10006,8 +10466,8 @@ var init_steps = __esm({
 });
 
 // run.ts
-import fs27 from "fs";
-import path28 from "path";
+import fs30 from "fs";
+import path31 from "path";
 
 // lib/env-loader.ts
 import fs from "fs";
@@ -10069,7 +10529,7 @@ async function getAccessToken() {
     return null;
   }
 }
-function gscPost(path29, body, token, quotaProject) {
+function gscPost(path32, body, token, quotaProject) {
   const BASE = "searchconsole.googleapis.com";
   const API = "/webmasters/v3";
   const payload = JSON.stringify(body);
@@ -10085,7 +10545,7 @@ function gscPost(path29, body, token, quotaProject) {
     const req = https.request(
       {
         hostname: BASE,
-        path: API + path29,
+        path: API + path32,
         method: "POST",
         headers
       },
@@ -10128,9 +10588,9 @@ function getSiteProperty() {
 }
 function urlToSlug(url) {
   const cfg = loadConfig();
-  const path29 = url.replace(/^https?:\/\/[^/]+/, "");
+  const path32 = url.replace(/^https?:\/\/[^/]+/, "");
   const blogPrefix = cfg.blogPrefix || "/blog/";
-  return path29.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
+  return path32.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
 }
 async function isGscApiAvailable() {
   if (_available !== null) return _available;
@@ -10281,8 +10741,8 @@ function parseGscPagesFromCsv() {
     const parts = line.split(",");
     if (parts.length < 4) continue;
     const url = parts[cols.url].trim().replace(/"/g, "");
-    const path29 = url.replace(/^https?:\/\/[^/]+/, "");
-    const slug = path29.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
+    const path32 = url.replace(/^https?:\/\/[^/]+/, "");
+    const slug = path32.replace(new RegExp(`^${blogPrefix}`), "").replace(/\/$/, "");
     map[slug] = {
       url,
       clicks: parseInt(parts[cols.clicks]) || 0,
@@ -10827,8 +11287,8 @@ async function cmdExtensions() {
   }
 }
 async function cmdInit() {
-  const configPath = path28.join(process.cwd(), "seoflow.config.json");
-  if (fs27.existsSync(configPath)) {
+  const configPath = path31.join(process.cwd(), "seoflow.config.json");
+  if (fs30.existsSync(configPath)) {
     console.log("\u2713 seoflow.config.json already exists");
     console.log("  Delete it and re-run to reconfigure, or edit it directly.");
     return;
@@ -10836,8 +11296,8 @@ async function cmdInit() {
   console.log("\n  Run the interactive installer:\n");
   console.log("  bash <(curl -s https://raw.githubusercontent.com/imsankz/seoflow/main/install.sh)\n");
   console.log("  Or copy the template and fill it in:");
-  const templatePath = path28.join(process.cwd(), ".seoflow", "seoflow.config.template.json");
-  if (fs27.existsSync(templatePath)) {
+  const templatePath = path31.join(process.cwd(), ".seoflow", "seoflow.config.template.json");
+  if (fs30.existsSync(templatePath)) {
     console.log(`  cp ${templatePath} seoflow.config.json
 `);
   }
@@ -10848,7 +11308,7 @@ async function cmdStatus() {
   const auditLog = loadAuditLog();
   await detectGscSource();
   const postsDir = getPostsDir();
-  const allFiles = fs27.existsSync(postsDir) ? fs27.readdirSync(postsDir).filter((f) => f.endsWith(".mdx")) : [];
+  const allFiles = fs30.existsSync(postsDir) ? fs30.readdirSync(postsDir).filter((f) => f.endsWith(".mdx")) : [];
   const posts = auditLog.posts || {};
   const completed = Object.values(posts).filter((p) => p.status === "completed").length;
   const pending = allFiles.length - completed;
@@ -10913,15 +11373,15 @@ async function cmdStatus() {
 function cmdLearn() {
   loadEnv();
   loadConfig();
-  const learningPath = path28.join(
-    path28.dirname(getAuditLogPath()),
+  const learningPath = path31.join(
+    path31.dirname(getAuditLogPath()),
     "learning.json"
   );
-  if (!fs27.existsSync(learningPath)) {
+  if (!fs30.existsSync(learningPath)) {
     console.log("\n\u26A0\uFE0F  No learning data yet. Run the pipeline on some posts first.\n");
     return;
   }
-  const db = JSON.parse(fs27.readFileSync(learningPath, "utf8"));
+  const db = JSON.parse(fs30.readFileSync(learningPath, "utf8"));
   console.log("\n\u{1F9E0} SeoFlow Learning Insights");
   console.log("\u2500".repeat(60));
   const steps = Object.entries(db.steps || {});
@@ -10955,21 +11415,21 @@ function cmdLearn() {
 function cmdLearningExport(outFile) {
   loadEnv();
   loadConfig();
-  const dataDir = path28.dirname(getAuditLogPath());
-  const learningPath = path28.join(dataDir, "learning.json");
-  const baselinesPath = path28.join(dataDir, "gsc-baselines.json");
+  const dataDir = path31.dirname(getAuditLogPath());
+  const learningPath = path31.join(dataDir, "learning.json");
+  const baselinesPath = path31.join(dataDir, "gsc-baselines.json");
   const bundle = {
     exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
     version: "2.0"
   };
-  if (fs27.existsSync(learningPath)) {
-    bundle.learning = JSON.parse(fs27.readFileSync(learningPath, "utf8"));
+  if (fs30.existsSync(learningPath)) {
+    bundle.learning = JSON.parse(fs30.readFileSync(learningPath, "utf8"));
   }
-  if (fs27.existsSync(baselinesPath)) {
-    bundle.gscBaselines = JSON.parse(fs27.readFileSync(baselinesPath, "utf8"));
+  if (fs30.existsSync(baselinesPath)) {
+    bundle.gscBaselines = JSON.parse(fs30.readFileSync(baselinesPath, "utf8"));
   }
   const dest = outFile || `seoflow-learning-${(/* @__PURE__ */ new Date()).toISOString().split("T")[0]}.json`;
-  fs27.writeFileSync(dest, JSON.stringify(bundle, null, 2));
+  fs30.writeFileSync(dest, JSON.stringify(bundle, null, 2));
   console.log(`
 \u2705 Learning data exported to: ${dest}`);
   console.log("   Import on another machine: seoflow learning import " + dest + "\n");
@@ -10977,21 +11437,21 @@ function cmdLearningExport(outFile) {
 function cmdLearningImport(inFile) {
   loadEnv();
   loadConfig();
-  if (!inFile || !fs27.existsSync(inFile)) {
+  if (!inFile || !fs30.existsSync(inFile)) {
     console.error(`
 \u274C File not found: ${inFile || "(no file specified)"}`);
     console.error("   Usage: seoflow learning import <file.json>\n");
     process.exit(1);
   }
-  const bundle = JSON.parse(fs27.readFileSync(inFile, "utf8"));
-  const dataDir = path28.dirname(getAuditLogPath());
-  if (!fs27.existsSync(dataDir)) fs27.mkdirSync(dataDir, { recursive: true });
+  const bundle = JSON.parse(fs30.readFileSync(inFile, "utf8"));
+  const dataDir = path31.dirname(getAuditLogPath());
+  if (!fs30.existsSync(dataDir)) fs30.mkdirSync(dataDir, { recursive: true });
   if (bundle.learning) {
-    fs27.writeFileSync(path28.join(dataDir, "learning.json"), JSON.stringify(bundle.learning, null, 2));
+    fs30.writeFileSync(path31.join(dataDir, "learning.json"), JSON.stringify(bundle.learning, null, 2));
     console.log("  \u2705 Imported learning.json");
   }
   if (bundle.gscBaselines) {
-    fs27.writeFileSync(path28.join(dataDir, "gsc-baselines.json"), JSON.stringify(bundle.gscBaselines, null, 2));
+    fs30.writeFileSync(path31.join(dataDir, "gsc-baselines.json"), JSON.stringify(bundle.gscBaselines, null, 2));
     console.log("  \u2705 Imported gsc-baselines.json");
   }
   console.log(`
@@ -11066,8 +11526,8 @@ async function runPipeline2() {
       console.log(`   \u2192 ${note}`);
       try {
         const { execSync } = await import("node:child_process");
-        const syncScript = path28.join(process.cwd(), "scripts", "sync-seo-brain-to-obsidian.sh");
-        if (fs27.existsSync(syncScript)) {
+        const syncScript = path31.join(process.cwd(), "scripts", "sync-seo-brain-to-obsidian.sh");
+        if (fs30.existsSync(syncScript)) {
           execSync(`bash "${syncScript}"`, { stdio: "inherit", cwd: process.cwd() });
         }
       } catch {
@@ -11146,11 +11606,11 @@ ${"\u2550".repeat(60)}`);
 `);
     console.log(result.report);
     if (!DRY_RUN) {
-      const reportsDir = path28.join(process.cwd(), ".seoflow", "reports");
-      if (!fs27.existsSync(reportsDir)) fs27.mkdirSync(reportsDir, { recursive: true });
+      const reportsDir = path31.join(process.cwd(), ".seoflow", "reports");
+      if (!fs30.existsSync(reportsDir)) fs30.mkdirSync(reportsDir, { recursive: true });
       const domain = result.url.replace(/https?:\/\//, "").replace(/[\/:]/g, "_");
       const timestamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      const reportPath = path28.join(reportsDir, `${timestamp}-${domain}.md`);
+      const reportPath = path31.join(reportsDir, `${timestamp}-${domain}.md`);
       const header = `# SEO Audit: ${result.url}
 
 **Date:** ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}
@@ -11162,7 +11622,7 @@ ${"\u2550".repeat(60)}`);
         const { writeDataSidecar: writeDataSidecar2 } = await Promise.resolve().then(() => (init_structured_output(), structured_output_exports));
         writeDataSidecar2(reportPath, result.data);
       }
-      fs27.writeFileSync(reportPath, reportContent);
+      fs30.writeFileSync(reportPath, reportContent);
       console.log(`
 \u{1F4DD} Report saved: ${reportPath}`);
     }
@@ -11278,7 +11738,7 @@ ${"\u2550".repeat(60)}`);
     }
     return;
   }
-  const files = fs27.readdirSync(postsDir).filter((f) => f.endsWith(".mdx"));
+  const files = fs30.readdirSync(postsDir).filter((f) => f.endsWith(".mdx"));
   console.log(`\u{1F4C1} ${files.length} posts
 `);
   let candidates = files.map((f) => {
@@ -11287,7 +11747,7 @@ ${"\u2550".repeat(60)}`);
     const prediction = predictPriority(slug, gsc);
     return {
       slug,
-      filePath: path28.join(postsDir, f),
+      filePath: path31.join(postsDir, f),
       priority: prediction.totalScore || 0,
       gsc,
       patterns: prediction.patterns
@@ -11324,7 +11784,7 @@ ${"\u2500".repeat(60)}`);
         initBrain2();
         const fm = (() => {
           try {
-            const raw = fs27.readFileSync(c.filePath, "utf8");
+            const raw = fs30.readFileSync(c.filePath, "utf8");
             const match = raw.match(/^---\n([\s\S]*?)\n---/);
             return {};
           } catch {
@@ -11341,7 +11801,7 @@ ${"\u2500".repeat(60)}`);
     }
     if (!DRY_RUN && r.after) {
       try {
-        const raw = fs27.readFileSync(c.filePath, "utf8");
+        const raw = fs30.readFileSync(c.filePath, "utf8");
         const parsed = await Promise.resolve().then(() => (init_mdx_parser(), mdx_parser_exports));
         const fm = parsed.parseMdx(raw).frontmatter;
         recordContentSnapshot(c.slug, {

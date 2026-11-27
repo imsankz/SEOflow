@@ -1,0 +1,20 @@
+# SeoFlow
+
+> Portable, AI-powered multi-agent SEO pipeline for any content repository.
+
+## Overview
+- Package: `seoflow` (npm) / `@imsankz/seoflow`
+- License: MIT
+- Repository: https://github.com/imsankz/seoflow
+
+## Core Capabilities
+- 12-step dependency-aware SEO pipeline (`npx seoflow audit`)
+- 20 specialist SEO agents (`npx seoflow agent list`, `npx seoflow agent run <id>`)
+- Zero-access capability policies (`read` < `propose` < `mutate` < `publish`) via `seoflow.config.json`
+- Built-in zero-dependency stdio MCP server (`npx seoflow mcp`)
+- 24/7 scheduled CI workflows (`npx seoflow schedule init`)
+- Self-learning GSC priority system and Brain Vault memory (`.seoflow/brain/`)
+
+## Key Docs
+- Getting Started: https://github.com/imsankz/seoflow/blob/main/docs/getting-started.md
+- README: https://github.com/imsankz/seoflow/blob/main/README.md

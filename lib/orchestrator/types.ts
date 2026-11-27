@@ -3,6 +3,8 @@
  *
  * Ported from SEO Office's assignment.ts pattern.
  */
+import type { CapabilityLevel } from '../agents/types';
+
 export type AssignmentStatus = 'proposed' | 'queued' | 'running' | 'succeeded' | 'failed' | 'skipped';
 
 export interface Assignment {
@@ -48,6 +50,10 @@ export interface StepDefinition {
   dependsOn: string[];
   /** Required integrations — if missing, step is skipped */
   requiresIntegrations: string[];
+  /** Optional agent ID to run when no static step runner is registered */
+  agentId?: string;
+  /** Required capability level when running as an agent-backed step */
+  requiredCapability?: CapabilityLevel;
 }
 
 /**

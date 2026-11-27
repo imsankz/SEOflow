@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadPolicyFromConfig, runAgent, type AgentRunResult } from '../agents';
 import { appendLog, writeBrain } from '../brain';
 import { SkipStepError, requireIntegration } from '../degradation';
 import { extractDataBlock, writeDataSidecar, type ReviewData, isReviewData, type TechnicalData, isTechnicalData } from '../structured-output';
@@ -124,11 +125,23 @@ export type StepRunner = (slug: string) => Promise<{
   error?: string;
 }>;
 
+export type AgentStepRunner = (
+  step: StepDefinition,
+  slug: string,
+  runId: string,
+) => Promise<AgentRunResult>;
+
 const stepRunners = new Map<string, StepRunner>();
+let customAgentStepRunner: AgentStepRunner | null = null;
 
 /** Register a step runner — called from pipeline/steps.ts */
 export function registerStepRunner(stepId: string, runner: StepRunner): void {
   stepRunners.set(stepId, runner);
+}
+
+/** Register a custom agent-backed step runner (defaults to runAgent). */
+export function registerAgentStepRunner(runner: AgentStepRunner | null): void {
+  customAgentStepRunner = runner;
 }
 
 /** Check if a phase is complete (all its steps have run) */
@@ -165,6 +178,7 @@ export async function runPipeline(slugs: string[], dryRun = false): Promise<{
   const resolvedSteps = resolveDependencyOrder();
 
   const started = Date.now();
+  const runId = generateId();
   appendLog({
     type: 'run',
     summary: `Pipeline started for ${slugs.length} post(s)`,
@@ -209,9 +223,9 @@ export async function runPipeline(slugs: string[], dryRun = false): Promise<{
         continue;
       }
 
-      // Run the step
+      // Run the step (static runner or agent-backed fallback)
       const runner = stepRunners.get(step.id);
-      if (!runner) {
+      if (!runner && !step.agentId) {
         updateAssignment(state, assignment.id, { status: 'failed', error: 'No runner registered' });
         totalFailed++;
         errors.push(`${step.name} on ${slug}: no runner registered`);
@@ -223,7 +237,37 @@ export async function runPipeline(slugs: string[], dryRun = false): Promise<{
 
       try {
         console.log(`  📝 ${step.name} on ${slug}...`);
-        const result = await runner(slug);
+        let result: {
+          success: boolean;
+          changes?: string[];
+          data?: Record<string, unknown>;
+          error?: string;
+        };
+
+        if (runner) {
+          result = await runner(slug);
+        } else {
+          const agentRunner = customAgentStepRunner ?? ((s: StepDefinition, sl: string, rId: string) =>
+            runAgent({
+              agentId: s.agentId!,
+              goal: `Execute pipeline step "${s.name}" (${s.id}) for "${sl}"`,
+              slug: sl,
+              runId: rId,
+              requiredCapability: s.requiredCapability ?? 'read',
+              policy: loadPolicyFromConfig(),
+            }));
+          const agentResult = await agentRunner(step, slug, runId);
+          result = {
+            success: agentResult.success,
+            changes: agentResult.proposals,
+            data: {
+              summary: agentResult.summary,
+              provider: agentResult.provider,
+              artifacts: agentResult.artifacts.map((a) => a.id),
+            },
+            error: agentResult.blockedByPolicy ?? agentResult.error,
+          };
+        }
 
         if (result.success) {
           const changeCount = result.changes?.length || 0;

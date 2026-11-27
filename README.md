@@ -16,7 +16,8 @@
 - [Quick Start](#quick-start) — [Zero-setup URL audit](#try-it-with-zero-setup-url-audit) · [One-liner install](#full-pipeline-install-one-liner) · [npm install](#via-npm-recommended) · [Dev clone](#from-this-repo-development)
 - [Commands](#commands)
 - [What It Does (12 Pipeline Steps)](#what-it-does-12-pipeline-steps)
-- [SEO Agents (19 interactive agents)](#seo-agents-19-interactive-agents)
+- [SEO Agents (20 specialist agents)](#seo-agents-20-specialist-agents)
+- [Multi-Agent Workspace (MCP, Policies & 24/7 Scheduling)](#multi-agent-workspace-mcp-policies--247-scheduling)
 - [GSC Data](#gsc-data-live--csv-fallback)
 - [Content Format Support](#content-format-support)
 - [Voice & Domain](#voice--domain--make-it-yours)
@@ -36,7 +37,9 @@
 ## Why SeoFlow?
 
 - **Lives in your repo, not a SaaS dashboard.** No login, no per-seat pricing, no lock-in. Your content and your secrets stay on your machine.
-- **19 AI agents across every SEO discipline.** Technical, content, schema, local, GEO, drift, backlinks, programmatic, image-gen, llms-txt — installed into whichever AI coding tool you already use.
+- **20 specialist AI agents — interactive & executable.** Technical, content, schema, local, GEO, drift, backlinks, effort, programmatic, image-gen, llms-txt — runnable via `seoflow agent`, the orchestrator, or installed into your AI coding tool.
+- **Built-in MCP server & 24/7 scheduling.** Run `npx seoflow mcp` to expose SeoFlow to any MCP client, and `npx seoflow schedule init` to scaffold GitHub Actions cron drift/audit workflows.
+- **Zero-access capability policies.** Agents default to `read`-only until explicitly granted `propose`, `mutate`, or `publish` in `seoflow.config.json`, with an append-only activity log and shared artifact bus.
 - **7 LLM providers with auto-fallback.** Gemini 2.5 Flash, OpenRouter, Anthropic, OpenAI-compatible endpoints (LM Studio, vLLM, Ollama), Claude CLI, Codex CLI, Gemini CLI. Set one key, it just works.
 - **Self-learning priority system.** Records what actually moved the needle on GSC and re-ranks the next run so you always work on the highest-leverage post.
 - **Graceful degradation.** No Ahrefs key? No NeuronWriter? No Pexels? SeoFlow silently skips that step and keeps going — it never crashes because a key is missing.
@@ -121,6 +124,9 @@ Full walkthrough (config, GSC setup, first audit run): **[docs/getting-started.m
 | `seoflow extensions` | List supported optional extensions |
 | `seoflow extensions install <id>` | Install an optional extension |
 | `seoflow extensions status` | Show installed extension state |
+| `seoflow mcp` | Start the zero-dependency stdio MCP server |
+| `seoflow schedule [init\|list\|add\|rm]` | Manage 24/7 scheduled jobs and `.github/workflows/seoflow-cron.yml` |
+| `seoflow agent [list\|run <id>]` | List or run specialist SEO agents directly |
 
 ### Global Flags
 
@@ -157,7 +163,7 @@ Each step runs through the orchestrator with dependency resolution, brain vault 
 
 ---
 
-## SEO Agents (19 interactive agents)
+## SEO Agents (20 specialist agents)
 
 After install, agents are available in your AI tool. Example commands:
 
@@ -172,7 +178,49 @@ After install, agents are available in your AI tool. Example commands:
 /seo drift baseline https://yoursite.com
 ```
 
-Engine setup stage: agent library covers technical, content, schema, sitemap, performance, visual, geo, local, maps, google, backlinks, dataforseo, image-gen, cluster, sxo, drift, ecommerce, flow. Detect-and-install is automatic — see `install.sh`.
+Engine setup stage: agent library covers technical, content, schema, sitemap, performance, visual, geo, local, maps, google, backlinks, dataforseo, image-gen, cluster, sxo, drift, ecommerce, effort, llms-txt, and flow. Detect-and-install is automatic — see `install.sh`.
+
+---
+
+## Multi-Agent Workspace (MCP, Policies & 24/7 Scheduling)
+
+SeoFlow includes an agent-powered workspace layer that works out of the box when installed via npm:
+
+### Run specialist agents & shared artifact bus
+```bash
+npx seoflow agent list
+npx seoflow agent run seo-technical "Audit canonical tags and broken links"
+```
+Agents pass structured outputs through `.seoflow/data/artifacts/<runId>/` and log every action to `.seoflow/data/agent-activity.jsonl`.
+
+### Zero-access capability policies (`seoflow.config.json`)
+Agents default to `read`-only (`defaultLevel: "read"`, `allowedComms: false`). Grant higher scopes per agent when needed:
+```json
+{
+  "permissions": {
+    "defaultLevel": "read",
+    "allowedComms": false,
+    "agents": {
+      "seo-content": { "level": "propose" },
+      "seo-schema": { "level": "mutate" }
+    }
+  }
+}
+```
+Capability levels: `read` < `propose` < `mutate` < `publish`.
+
+### Built-in MCP server
+Expose SeoFlow's pipeline state, brain vault, specialist agents, schedules, and activity log to Claude Code, Cursor, or Antigravity:
+```bash
+npx seoflow mcp
+```
+
+### 24/7 scheduled automation
+Scaffold `.seoflow/data/schedules.json` and `.github/workflows/seoflow-cron.yml` for recurring audits and drift checks:
+```bash
+npx seoflow schedule init
+npx seoflow schedule add weekly-audit "0 6 * * 1" "npx seoflow audit --dry-run"
+```
 
 ---
 
@@ -381,6 +429,9 @@ seoflow/
     drift/              # SEO drift monitoring
     backlinks/          # Backlink analysis
     reports/            # PDF/HTML/JSON report generation
+    agents/             # Executable agent runner, zero-access policies & artifact bus
+    mcp/                # Zero-dependency stdio MCP server (`seoflow mcp`)
+    scheduler/          # 24/7 schedule store & GitHub Actions cron generator
     schema.ts           # 16 Schema.org types + validation
     url-auditor.ts      # Live URL SEO audit
     degradation.ts      # Graceful skip when APIs unavailable

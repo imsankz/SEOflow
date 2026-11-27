@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="color-scheme" content="dark light">
+  <title>SeoFlow — Portable Multi-Agent SEO Pipeline for Any Repo</title>
+  <meta name="description" content="Open-source, AI-powered SEO pipeline and 20 specialist agents that live in your repo. Audit URLs, run multi-agent workflows, expose an MCP server, and automate 24/7 SEO drift checks with zero SaaS lock-in.">
+  <link rel="canonical" href="https://imsankz.github.io/seoflow/">
+
+  <!-- Open Graph & Twitter -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://imsankz.github.io/seoflow/">
+  <meta property="og:site_name" content="SeoFlow">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="SeoFlow — Portable Multi-Agent SEO Pipeline for Any Repo">
+  <meta property="og:description" content="20 specialist SEO agents, 12-step dependency pipeline, built-in MCP server, zero-access capability policies, and 24/7 scheduled automation.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/imsankz/seoflow/main/docs/screenshots/audit-report.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SeoFlow — Portable Multi-Agent SEO Pipeline for Any Repo">
+  <meta name="twitter:description" content="20 specialist SEO agents, 12-step dependency pipeline, built-in MCP server, and 24/7 scheduled automation.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/imsankz/seoflow/main/docs/screenshots/audit-report.png">
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SeoFlow",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS, Linux, Windows",
+    "url": "https://imsankz.github.io/seoflow/",
+    "downloadUrl": "https://www.npmjs.com/package/seoflow",
+    "description": "Portable, AI-powered multi-agent SEO pipeline with 20 specialist agents, built-in MCP server, zero-access capability policies, and 24/7 scheduled automation.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #f6f5f2;
+      --bg-elevated: #ffffff;
+      --bg-subtle: #eae7e0;
+      --bg-dark: #141619;
+      --text: #1c1a14;
+      --text-muted: #5c584e;
+      --text-inverse: #f6f5f2;
+      --accent: #3d6b35;
+      --accent-soft: #e2eedd;
+      --accent-ink: #24431f;
+      --border: #dcd7cc;
+      --code-bg: #181a1f;
+      --code-text: #e6edf3;
+      --radius: 14px;
+      --max-w: 1120px;
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --bg-elevated: #181b21;
+        --bg-subtle: #20242c;
+        --bg-dark: #0b0d10;
+        --text: #f0eee9;
+        --text-muted: #a3a098;
+        --text-inverse: #f0eee9;
+        --accent: #7cc46d;
+        --accent-soft: #1d2d1b;
+        --accent-ink: #b8e8ad;
+        --border: #2a2f3a;
+        --code-bg: #0c0e12;
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--accent);
+      color: #fff;
+      padding: 10px 16px;
+      z-index: 100;
+      font-weight: 600;
+      border-radius: 0 0 8px 0;
+    }
+    .skip-link:focus { left: 0; }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.125rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-ink);
+    }
+
+    nav ul {
+      display: flex;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      gap: 24px;
+      align-items: center;
+    }
+
+    nav a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+    }
+    nav a:hover { color: var(--text); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: var(--text);
+      color: var(--bg);
+    }
+    .btn-secondary {
+      background: var(--bg-elevated);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-sm { padding: 7px 14px; font-size: 0.85rem; }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 56px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 40px;
+      align-items: center;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(2.2rem, 4.5vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+    }
+
+    .hero p.lead {
+      margin: 0 0 28px;
+      font-size: 1.12rem;
+      color: var(--text-muted);
+      max-width: 56ch;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    /* Interactive Terminal Card */
+    .terminal {
+      background: var(--code-bg);
+      color: var(--code-text);
+      border-radius: var(--radius);
+      border: 1px solid #2b303b;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+    }
+
+    .terminal-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 10px 12px;
+      background: #12141a;
+      border-bottom: 1px solid #262b36;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      background: transparent;
+      color: #9aa4b2;
+      border: 0;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab-btn[aria-selected="true"] {
+      background: #232834;
+      color: #ffffff;
+    }
+
+    .terminal-body {
+      padding: 18px;
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      line-height: 1.65;
+      min-height: 230px;
+    }
+
+    .terminal-body pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .terminal-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 16px;
+      background: #12141a;
+      border-top: 1px solid #262b36;
+      font-size: 0.78rem;
+      color: #9aa4b2;
+    }
+
+    .copy-btn {
+      background: #232834;
+      color: #e6edf3;
+      border: 1px solid #353c4d;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Sections */
+    section { padding: 72px 0; }
+    section.alt { background: var(--bg-subtle); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: clamp(1.6rem, 3vw, 2.2rem);
+      letter-spacing: -0.02em;
+      line-height: 1.18;
+    }
+
+    .section-sub {
+      margin: 0 0 36px;
+      color: var(--text-muted);
+      max-width: 64ch;
+      font-size: 1.02rem;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+
+    .card.dark {
+      background: var(--bg-dark);
+      color: var(--text-inverse);
+      border-color: #2b303b;
+    }
+    .card.dark p, .card.dark li { color: #c7cbd4; }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 1.15rem;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      margin: 0 0 14px;
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    .card ul {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+    .card li + li { margin-top: 6px; }
+
+    .pill-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-family: var(--font-mono);
+    }
+
+    code.inline {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--bg-subtle);
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+
+    pre.code-block {
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 16px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.55;
+      margin: 12px 0 0;
+    }
+
+    footer {
+      padding: 40px 0;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .footer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+    .footer-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+    }
+    .footer-links a:hover { color: var(--text); }
+
+    @media (max-width: 900px) {
+      .hero-grid, .grid-3, .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      nav ul { gap: 14px; }
+      .hide-mobile { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header>
+    <div class="container nav-bar">
+      <a class="brand" href="#top">
+        <span>SeoFlow</span>
+        <span class="brand-badge">v0.3.3 · MIT</span>
+      </a>
+      <nav aria-label="Primary">
+        <ul>
+          <li class="hide-mobile"><a href="#workspace">Workspace</a></li>
+          <li class="hide-mobile"><a href="#agents">20 Agents</a></li>
+          <li class="hide-mobile"><a href="#pipeline">Pipeline</a></li>
+          <li class="hide-mobile"><a href="#security">Policies &amp; MCP</a></li>
+          <li><a class="btn btn-secondary btn-sm" href="https://github.com/imsankz/seoflow">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">Open-Source · npm-Installable · Zero SaaS Lock-In</span>
+          <h1>SEO that lives in your repo, run by 20 specialist agents.</h1>
+          <p class="lead">
+            Drop SeoFlow into any Next.js, Astro, Hugo, or MDX project. Run a 12-step dependency pipeline,
+            dispatch specialist SEO agents with zero-access policies, expose an MCP server, and automate 24/7 drift checks.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/imsankz/seoflow#quick-start">Get Started</a>
+            <a class="btn btn-secondary" href="https://www.npmjs.com/package/seoflow">View on npm</a>
+          </div>
+        </div>
+
+        <div class="terminal" aria-label="Interactive CLI preview">
+          <div class="terminal-tabs" role="tablist" aria-label="SeoFlow modes">
+            <button class="tab-btn" role="tab" aria-selected="true" data-tab="audit">URL Audit</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="agent">Agent Runtime</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="mcp">MCP Server</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="cron">24/7 Cron</button>
+          </div>
+          <div class="terminal-body">
+            <pre id="terminal-code">$ npx seoflow audit https://example.com
+
+✓ Fetching page &amp; technical signals (no API key needed)
+✓ Checking canonical, hreflang, schema.org, robots, sitemap
+✓ Computing health score &amp; quick wins
+→ Report saved to .seoflow/reports/example-com.md</pre>
+          </div>
+          <div class="terminal-footer">
+            <span id="terminal-hint">Zero config · Works without API keys</span>
+            <button class="copy-btn" type="button" id="copy-cmd">Copy command</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="workspace">
+      <div class="container">
+        <span class="eyebrow">Architecture</span>
+        <h2>From one-shot prompts to an agent-powered SEO workspace</h2>
+        <p class="section-sub">
+          SeoFlow combines deterministic pipeline execution with autonomous specialist agents, persistent memory, and scheduled automation—inside your own repository.
+        </p>
+
+        <div class="grid-3">
+          <article class="card">
+            <h3>1. Deterministic Pipeline</h3>
+            <p>12 dependency-aware steps run in parallel and sequential phases with graceful skips when keys are absent.</p>
+            <ul>
+              <li>Keywords, Meta &amp; Internal Links</li>
+              <li>Pexels/Unsplash Image Injection</li>
+              <li>NeuronWriter, E-E-A-T, Schema &amp; Technical</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <h3>2. Specialist Agent Runtime</h3>
+            <p>Execute any of the 20 specialist agents directly via CLI, orchestrator, or IDE slash commands.</p>
+            <ul>
+              <li>Shared artifact bus (<code class="inline">.seoflow/data/artifacts/</code>)</li>
+              <li>Append-only activity log (<code class="inline">agent-activity.jsonl</code>)</li>
+              <li>7 LLM providers with automatic fallback</li>
+            </ul>
+          </article>
+
+          <article class="card dark">
+            <h3>3. Always-On &amp; MCP-Ready</h3>
+            <p>Connect SeoFlow to Claude Code, Cursor, or Antigravity via MCP and run recurring drift audits in CI.</p>
+            <ul>
+              <li>Zero-dependency <code class="inline">npx seoflow mcp</code></li>
+              <li><code class="inline">seoflow schedule init</code> GitHub Actions cron</li>
+              <li>Self-learning GSC priority ranking</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="alt" id="agents">
+      <div class="container">
+        <span class="eyebrow">20 Specialist Agents</span>
+        <h2>One team of focused agents across every SEO discipline</h2>
+        <p class="section-sub">
+          Run them from your terminal with <code class="inline">npx seoflow agent run &lt;id&gt;</code>, through the orchestrator, or as slash commands in your AI coding tool.
+        </p>
+        <div class="pill-grid">
+          <span class="pill">seo-technical</span>
+          <span class="pill">seo-content</span>
+          <span class="pill">seo-schema</span>
+          <span class="pill">seo-geo</span>
+          <span class="pill">seo-drift</span>
+          <span class="pill">seo-backlinks</span>
+          <span class="pill">seo-cluster</span>
+          <span class="pill">seo-effort</span>
+          <span class="pill">seo-llms-txt</span>
+          <span class="pill">seo-performance</span>
+          <span class="pill">seo-sitemap</span>
+          <span class="pill">seo-local</span>
+          <span class="pill">seo-maps</span>
+          <span class="pill">seo-google</span>
+          <span class="pill">seo-dataforseo</span>
+          <span class="pill">seo-image-gen</span>
+          <span class="pill">seo-visual</span>
+          <span class="pill">seo-sxo</span>
+          <span class="pill">seo-ecommerce</span>
+          <span class="pill">seo-flow</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="pipeline">
+      <div class="container">
+        <span class="eyebrow">12-Step Pipeline</span>
+        <h2>Built for real content repositories</h2>
+        <p class="section-sub">
+          Install once with <code class="inline">npm install -D seoflow</code> and point it at your Markdown or MDX posts.
+        </p>
+        <div class="grid-2">
+          <article class="card">
+            <h3>Content &amp; On-Page</h3>
+            <p>Automated frontmatter repair, internal link injection, section-aware image enrichment, NLP term weaving, BLUF summaries, and fact-checking.</p>
+          </article>
+          <article class="card">
+            <h3>Technical, GEO &amp; Learning</h3>
+            <p>Schema.org validation, PSI/CrUX &amp; canonical/hreflang checks, AI citation probes (ChatGPT/Gemini/Perplexity), and GSC delta learning.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="alt" id="security">
+      <div class="container">
+        <span class="eyebrow">Zero-Access By Design</span>
+        <h2>Capability policies, MCP server &amp; 24/7 cron</h2>
+        <p class="section-sub">
+          Agents start read-only (<code class="inline">defaultLevel: "read"</code>). Grant <code class="inline">propose</code>, <code class="inline">mutate</code>, or <code class="inline">publish</code> per agent in <code class="inline">seoflow.config.json</code>.
+        </p>
+        <div class="grid-2">
+          <article class="card">
+            <h3>Capability Policy Config</h3>
+            <p>Every agent execution is checked against your policy and recorded to <code class="inline">.seoflow/data/agent-activity.jsonl</code>.</p>
+            <pre class="code-block">{
+  "permissions": {
+    "defaultLevel": "read",
+    "allowedComms": false,
+    "agents": {
+      "seo-content": { "level": "propose" },
+      "seo-schema": { "level": "mutate" }
+    }
+  }
+}</pre>
+          </article>
+          <article class="card">
+            <h3>MCP &amp; Scheduled Workflows</h3>
+            <p>Expose pipeline state, Brain Vault, schedules, and activity logs to any MCP client, and scaffold GitHub Actions cron jobs in one command.</p>
+            <pre class="code-block"># Start stdio MCP server
+npx seoflow mcp
+
+# Scaffold .github/workflows/seoflow-cron.yml
+npx seoflow schedule init
+npx seoflow schedule add weekly-audit "0 6 * * 1" "npx seoflow audit --dry-run"</pre>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-row">
+      <span>SeoFlow — MIT Licensed · Part of the *flow* series (SECflow · SeoFlow · BacklinkFlow)</span>
+      <div class="footer-links">
+        <a href="https://github.com/imsankz/seoflow">GitHub</a>
+        <a href="https://www.npmjs.com/package/seoflow">npm</a>
+        <a href="https://github.com/imsankz/seoflow/blob/main/docs/getting-started.md">Docs</a>
+        <a href="./llms.txt">llms.txt</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var snippets = {
+        audit: {
+          cmd: "npx seoflow audit https://example.com",
+          hint: "Zero config · Works without API keys",
+          body: "$ npx seoflow audit https://example.com\n\n✓ Fetching page & technical signals (no API key needed)\n✓ Checking canonical, hreflang, schema.org, robots, sitemap\n✓ Computing health score & quick wins\n→ Report saved to .seoflow/reports/example-com.md"
+        },
+        agent: {
+          cmd: 'npx seoflow agent run seo-technical "Audit canonical tags"',
+          hint: "Zero-access default · Policy enforced per agent",
+          body: '$ npx seoflow agent run seo-technical "Audit canonical tags"\n\n✓ Policy check: seo-technical (read) → allowed\n✓ Loaded agents/seo-technical.md + Brain Vault context\n✓ Logged activity → .seoflow/data/agent-activity.jsonl\n→ Emitted artifact → .seoflow/data/artifacts/'
+        },
+        mcp: {
+          cmd: "npx seoflow mcp",
+          hint: "Stdio JSON-RPC 2.0 · Zero external dependencies",
+          body: "$ npx seoflow mcp\n\nTools exposed:\n  • seoflow_status          • seoflow_list_agents\n  • seoflow_brain_read      • seoflow_activity_log\n  • seoflow_schedules_list  • seoflow_schedule_add"
+        },
+        cron: {
+          cmd: "npx seoflow schedule init",
+          hint: "Scaffolds .seoflow/data/schedules.json + GitHub Actions cron",
+          body: "$ npx seoflow schedule init\n\n✓ Created .seoflow/data/schedules.json\n✓ Created .github/workflows/seoflow-cron.yml\n→ Runs automated drift & dry-run audits 24/7 in CI"
+        }
+      };
+
+      var active = "audit";
+      var codeEl = document.getElementById("terminal-code");
+      var hintEl = document.getElementById("terminal-hint");
+      var copyBtn = document.getElementById("copy-cmd");
+      var tabs = document.querySelectorAll(".tab-btn");
+
+      tabs.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          active = btn.getAttribute("data-tab");
+          tabs.forEach(function (b) { b.setAttribute("aria-selected", b === btn ? "true" : "false"); });
+          codeEl.textContent = snippets[active].body;
+          hintEl.textContent = snippets[active].hint;
+          copyBtn.textContent = "Copy command";
+        });
+      });
+
+      copyBtn.addEventListener("click", function () {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(snippets[active].cmd).then(function () {
+          copyBtn.textContent = "Copied!";
+          setTimeout(function () { copyBtn.textContent = "Copy command"; }, 1500);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
