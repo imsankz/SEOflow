@@ -62,11 +62,15 @@ if command -v tar &>/dev/null; then
       cp "$EXTRACTED_ROOT/update.sh" "$SEOFLOW_DIR/update.sh"
       cp "$EXTRACTED_ROOT/install.sh" "$SEOFLOW_DIR/install.sh"
       chmod +x "$SEOFLOW_DIR/update.sh" "$SEOFLOW_DIR/install.sh" 2>/dev/null || true
-      rm -rf "$SEOFLOW_DIR/lib" "$SEOFLOW_DIR/pipeline"
+      rm -rf "$SEOFLOW_DIR/lib" "$SEOFLOW_DIR/pipeline" "$SEOFLOW_DIR/agents" "$SEOFLOW_DIR/skills"
       cp -R "$EXTRACTED_ROOT/lib" "$SEOFLOW_DIR/lib"
       cp -R "$EXTRACTED_ROOT/pipeline" "$SEOFLOW_DIR/pipeline"
+      [ -d "$EXTRACTED_ROOT/agents" ] && cp -R "$EXTRACTED_ROOT/agents" "$SEOFLOW_DIR/agents"
+      [ -d "$EXTRACTED_ROOT/skills" ] && cp -R "$EXTRACTED_ROOT/skills" "$SEOFLOW_DIR/skills"
+      [ -d "$EXTRACTED_ROOT/python" ] && cp -R "$EXTRACTED_ROOT/python/"* "$SEOFLOW_DIR/scripts/" 2>/dev/null || true
+      [ -d "$EXTRACTED_ROOT/hooks" ] && cp -R "$EXTRACTED_ROOT/hooks/"* "$SEOFLOW_DIR/hooks/" 2>/dev/null || true
       ARCHIVE_SYNCED=true
-      success "Pipeline downloaded (full archive sync)"
+      success "Pipeline, agents, skills, and scripts downloaded (full archive sync)"
     fi
   fi
   rm -rf "$TMP_ARCHIVE_DIR"
@@ -101,78 +105,79 @@ if [ "$ARCHIVE_SYNCED" = false ]; then
 fi
 
 
-# ─── Step 2: Download agents ───────────────────────────────────────────────────
-echo "🤖 Downloading SEO agents..."
+if [ "$ARCHIVE_SYNCED" = false ]; then
+  # ─── Step 2: Download agents ─────────────────────────────────────────────────
+  echo "🤖 Downloading SEO agents..."
 
-AGENTS=(
-  "seo-technical" "seo-content" "seo-schema" "seo-sitemap"
-  "seo-performance" "seo-visual" "seo-geo" "seo-local"
-  "seo-maps" "seo-google" "seo-backlinks" "seo-dataforseo"
-  "seo-image-gen" "seo-cluster" "seo-sxo" "seo-drift"
-  "seo-ecommerce" "seo-flow"
-)
+  AGENTS=(
+    "seo-technical" "seo-content" "seo-schema" "seo-sitemap"
+    "seo-performance" "seo-visual" "seo-geo" "seo-local"
+    "seo-maps" "seo-google" "seo-backlinks" "seo-dataforseo"
+    "seo-image-gen" "seo-cluster" "seo-sxo" "seo-drift"
+    "seo-ecommerce" "seo-flow"
+  )
 
-for agent in "${AGENTS[@]}"; do
-  curl -sSfL "$REPO/.claude/seoflow/agents/${agent}.md" \
-    -o "$SEOFLOW_DIR/agents/${agent}.md" 2>/dev/null \
-    || warn "Could not fetch agent ${agent}"
-done
-success "Agents downloaded (${#AGENTS[@]} agents)"
+  for agent in "${AGENTS[@]}"; do
+    curl -sSfL "$REPO/agents/${agent}.md" \
+      -o "$SEOFLOW_DIR/agents/${agent}.md" 2>/dev/null \
+      || warn "Could not fetch agent ${agent}"
+  done
+  success "Agents downloaded (${#AGENTS[@]} agents)"
 
-# ─── Step 3: Download skills ───────────────────────────────────────────────────
-echo "🧠 Downloading SEO skills..."
+  # ─── Step 3: Download skills ─────────────────────────────────────────────────
+  echo "🧠 Downloading SEO skills..."
 
-SKILLS=(
-  "seo" "seo-audit" "seo-page" "seo-technical" "seo-content"
-  "seo-schema" "seo-sitemap" "seo-images" "seo-geo" "seo-local"
-  "seo-maps" "seo-plan" "seo-programmatic" "seo-competitor-pages"
-  "seo-hreflang" "seo-google" "seo-backlinks" "seo-cluster"
-  "seo-sxo" "seo-drift" "seo-ecommerce" "seo-dataforseo"
-  "seo-image-gen" "seo-flow" "seo-content-brief"
-)
+  SKILLS=(
+    "seo" "seo-audit" "seo-page" "seo-technical" "seo-content"
+    "seo-schema" "seo-sitemap" "seo-images" "seo-geo" "seo-local"
+    "seo-maps" "seo-plan" "seo-programmatic" "seo-competitor-pages"
+    "seo-hreflang" "seo-google" "seo-backlinks" "seo-cluster"
+    "seo-sxo" "seo-drift" "seo-ecommerce" "seo-dataforseo"
+    "seo-image-gen" "seo-flow" "seo-content-brief"
+  )
 
-for skill in "${SKILLS[@]}"; do
-  mkdir -p "$SEOFLOW_DIR/skills/$skill"
-  curl -sSfL "$REPO/.claude/seoflow/skills/${skill}/SKILL.md" \
-    -o "$SEOFLOW_DIR/skills/$skill/SKILL.md" 2>/dev/null \
-    || warn "Could not fetch skill ${skill}/SKILL.md"
-done
-success "Skills downloaded (${#SKILLS[@]} skills)"
+  for skill in "${SKILLS[@]}"; do
+    mkdir -p "$SEOFLOW_DIR/skills/$skill"
+    curl -sSfL "$REPO/skills/${skill}/SKILL.md" \
+      -o "$SEOFLOW_DIR/skills/$skill/SKILL.md" 2>/dev/null \
+      || warn "Could not fetch skill ${skill}/SKILL.md"
+  done
+  success "Skills downloaded (${#SKILLS[@]} skills)"
 
+  # ─── Step 4: Download Python scripts ────────────────────────────────────────
+  echo "🐍 Downloading Python scripts..."
 
-# ─── Step 4: Download Python scripts ──────────────────────────────────────────
-echo "🐍 Downloading Python scripts..."
+  PYTHON_SCRIPTS=(
+    "render_page" "parse_html" "url_safety" "fetch_page"
+    "google_auth" "pagespeed_check" "crux_history" "lcp_subparts"
+    "gsc_query" "gsc_inspect" "ga4_report" "indexing_notify"
+    "google_report" "nlp_analyze" "keyword_planner" "youtube_search"
+    "backlinks_auth" "moz_api" "bing_webmaster" "commoncrawl_graph"
+    "verify_backlinks" "validate_backlink_report"
+    "content_quality" "content_humanize" "content_verify"
+    "schema_generate" "schema_ecommerce_validate"
+    "drift_baseline" "drift_compare" "drift_history" "drift_report"
+    "dataforseo_costs" "dataforseo_merchant" "dataforseo_normalize"
+    "capture_screenshot" "analyze_visual"
+    "gbp_deprecation_lint" "domain_history" "parasite_risk"
+    "iptc_ai_label" "seo_updates" "indexnow_submit"
+    "agent_ux_check" "preload_check" "ucp_check"
+    "sync_flow" "portability_check" "unlighthouse_run"
+  )
 
-PYTHON_SCRIPTS=(
-  "render_page" "parse_html" "url_safety" "fetch_page"
-  "google_auth" "pagespeed_check" "crux_history" "lcp_subparts"
-  "gsc_query" "gsc_inspect" "ga4_report" "indexing_notify"
-  "google_report" "nlp_analyze" "keyword_planner" "youtube_search"
-  "backlinks_auth" "moz_api" "bing_webmaster" "commoncrawl_graph"
-  "verify_backlinks" "validate_backlink_report"
-  "content_quality" "content_humanize" "content_verify"
-  "schema_generate" "schema_ecommerce_validate"
-  "drift_baseline" "drift_compare" "drift_history" "drift_report"
-  "dataforseo_costs" "dataforseo_merchant" "dataforseo_normalize"
-  "capture_screenshot" "analyze_visual"
-  "gbp_deprecation_lint" "domain_history" "parasite_risk"
-  "iptc_ai_label" "seo_updates" "indexnow_submit"
-  "agent_ux_check" "preload_check" "ucp_check"
-  "sync_flow" "portability_check" "unlighthouse_run"
-)
+  for script in "${PYTHON_SCRIPTS[@]}"; do
+    curl -sSfL "$REPO/python/${script}.py" \
+      -o "$SEOFLOW_DIR/scripts/${script}.py" 2>/dev/null \
+      || warn "Could not fetch ${script}.py"
+  done
 
-for script in "${PYTHON_SCRIPTS[@]}"; do
-  curl -sSfL "$REPO/python/${script}.py" \
-    -o "$SEOFLOW_DIR/scripts/${script}.py" 2>/dev/null \
-    || warn "Could not fetch ${script}.py"
-done
+  # requirements.txt
+  curl -sSfL "$REPO/python/requirements.txt" \
+    -o "$SEOFLOW_DIR/scripts/requirements.txt" 2>/dev/null \
+    || warn "Could not fetch requirements.txt"
 
-# requirements.txt
-curl -sSfL "$REPO/python/requirements.txt" \
-  -o "$SEOFLOW_DIR/scripts/requirements.txt" 2>/dev/null \
-  || warn "Could not fetch requirements.txt"
-
-success "Python scripts downloaded (${#PYTHON_SCRIPTS[@]} scripts)"
+  success "Python scripts downloaded (${#PYTHON_SCRIPTS[@]} scripts)"
+fi
 
 
 # ─── Step 5: Copy hook assets ────────────────────────────────────────────────
@@ -191,6 +196,7 @@ echo "🔧 Patching agent script paths..."
 SEOFLOW_SCRIPTS_PATH=".seoflow/scripts"
 
 for agent_file in "$SEOFLOW_DIR/agents/"*.md; do
+  [ -f "$agent_file" ] || continue
   # Replace `scripts/` → `.seoflow/scripts/` (avoiding double-patching)
   sed -i.bak \
     -e "s|python3 scripts/|python3 $SEOFLOW_SCRIPTS_PATH/|g" \
@@ -201,6 +207,7 @@ done
 
 # Same for skill SKILL.md files
 for skill_file in "$SEOFLOW_DIR/skills/"*/SKILL.md; do
+  [ -f "$skill_file" ] || continue
   sed -i.bak \
     -e "s|python3 scripts/|python3 $SEOFLOW_SCRIPTS_PATH/|g" \
     -e "s|python scripts/|python $SEOFLOW_SCRIPTS_PATH/|g" \
