@@ -5262,7 +5262,7 @@ __export(bluf_exports, {
 import fs20 from "fs";
 import path20 from "path";
 function hasAiKey() {
-  return !!process.env.GEMINI_API_KEY || !!process.env.OPENROUTER_API_KEY;
+  return !!process.env.GEMINI_API_KEY || !!process.env.OPENROUTER_API_KEY || !!process.env.AI_PROVIDER;
 }
 function resolvePostFile(slug) {
   const postsDir = getPostsDir();
@@ -9819,8 +9819,8 @@ async function stepNeuronWriter(input) {
 }
 async function stepGeminiContent(input, neuronData) {
   const changes = [];
-  if (!process.env.GEMINI_API_KEY) {
-    console.log(`     \u26A0\uFE0F  GEMINI_API_KEY not set \u2014 skipping AI content audit`);
+  if (!process.env.GEMINI_API_KEY && !process.env.AI_PROVIDER) {
+    console.log(`     \u26A0\uFE0F  No AI provider set (GEMINI_API_KEY or AI_PROVIDER) \u2014 skipping AI content audit`);
     return { content: input.content, frontmatter: input.frontmatter, changes };
   }
   const gsc = input.gsc;
@@ -9962,7 +9962,7 @@ ${oldSection.lines.join("\n")}`;
 async function stepClaudeSeoReview(input) {
   const changes = [];
   const { content, frontmatter, slug, gsc } = input;
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY && !process.env.AI_PROVIDER) {
     return { content, frontmatter, changes };
   }
   const wordCount = countWords(content);
@@ -10063,7 +10063,7 @@ OUTPUT FORMAT (raw JSON, no markdown):
 async function stepFactCheck(input) {
   const changes = [];
   const { content, frontmatter, slug } = input;
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY && !process.env.AI_PROVIDER) {
     return { content, frontmatter, changes };
   }
   const pricePattern = /[€$£]\s*\d+(?:[.,]\d+)?(?:\s*(?:€|euro|EUR|USD|GBP|dollars?|pounds?))?/g;

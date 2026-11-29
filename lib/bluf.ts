@@ -61,7 +61,7 @@ export interface BlufResult {
 
 /** True when at least one supported AI key is configured. */
 export function hasAiKey(): boolean {
-  return !!process.env.GEMINI_API_KEY || !!process.env.OPENROUTER_API_KEY;
+  return !!process.env.GEMINI_API_KEY || !!process.env.OPENROUTER_API_KEY || !!process.env.AI_PROVIDER;
 }
 
 // ─── Post loading ────────────────────────────────────────────────────────────

@@ -361,8 +361,8 @@ export async function stepNeuronWriter(input: StepInput): Promise<StepOutput & {
 // ─── Step 5: Gemini Content Audit (FAQ, thin sections, NLP terms) ─────────────
 export async function stepGeminiContent(input: StepInput, neuronData: NeuronData | null): Promise<StepOutput> {
   const changes: string[] = [];
-  if (!process.env.GEMINI_API_KEY) {
-    console.log(`     ⚠️  GEMINI_API_KEY not set — skipping AI content audit`);
+  if (!process.env.GEMINI_API_KEY && !process.env.AI_PROVIDER) {
+    console.log(`     ⚠️  No AI provider set (GEMINI_API_KEY or AI_PROVIDER) — skipping AI content audit`);
     return { content: input.content, frontmatter: input.frontmatter, changes };
   }
 
@@ -558,7 +558,7 @@ export async function stepClaudeSeoReview(input: StepInput): Promise<StepOutput>
   const changes: string[] = [];
   const { content, frontmatter, slug, gsc } = input;
 
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY && !process.env.AI_PROVIDER) {
     return { content, frontmatter, changes };
   }
 
@@ -683,7 +683,7 @@ export async function stepFactCheck(input: StepInput): Promise<StepOutput> {
   const changes: string[] = [];
   const { content, frontmatter, slug } = input;
 
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY && !process.env.AI_PROVIDER) {
     return { content, frontmatter, changes };
   }
 
