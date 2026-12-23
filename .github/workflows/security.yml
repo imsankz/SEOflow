@@ -10,6 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # gitleaks-action reads PR commits (pulls/N/commits) and reports via
+      # check runs; without these it 403s in pull_request mode ("Resource not
+      # accessible by integration") even though the push-mode scan passes.
+      pull-requests: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
