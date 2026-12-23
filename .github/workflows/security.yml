@@ -17,6 +17,10 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so gitleaks' base^..head range resolves on
+          # pull_request runs (shallow fetch breaks it -> "ambiguous argument").
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 20
