@@ -10,8 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # gitleaks-action reads PR commits (pulls/N/commits) and reports via
+      # check runs; without these it 403s in pull_request mode ("Resource not
+      # accessible by integration") even though the push-mode scan passes.
+      pull-requests: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so gitleaks' base^..head range resolves on
+          # pull_request runs (shallow fetch breaks it -> "ambiguous argument").
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -20,7 +29,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Full SECflow report (gitleaks + npm audit + regex, AI-ready brief)
-      - uses: imsankz/secflow@v0.4.1
+      - uses: imsankz/secflow@v0.5.2
         with:
           fail-on: critical,high
           skip: trivy
