@@ -29,7 +29,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Full SECflow report (gitleaks + npm audit + regex, AI-ready brief)
-      - uses: imsankz/secflow@v0.5.1
+      - uses: imsankz/secflow@v0.5.2
         with:
           fail-on: critical,high
           skip: trivy
